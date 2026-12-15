@@ -20,9 +20,8 @@
 * Fixed condition icons staying hidden on unlinked tokens in Foundry v14.
 * Fixed status effect changes set in the Condition Lab being dropped in Foundry v14.
 * Default impacts and triggers now update in existing worlds when the module updates. Triggers you add are kept, and deleted ones no longer come back on reload.
+  * On the first load after upgrading, the default triggers are restored once: default triggers you deleted come back and edits to them are replaced. Your own triggers are not touched.
 * The token effect size option no longer breaks token rendering when another module also changes token effects.
-* Removed unused features inherited from Condition Lab & Triggler: chat output, special status effect mapping and token property triggers.
-* Verified with [Ironsworn & Starforged Game System](https://foundryvtt.com/packages/foundry-ironsworn) 1.28.
 * Development: replaced Gulp and Rollup with a validating build script, moved to ESLint 10 and husky 9, and added a Vitest suite and a CI workflow. Releases run the lint and tests before packaging.
 
 ## [1.1.1](https://github.com/jendave/ironsworn-impacts/blob/main/CHANGELOG.md) (2026-07-04)

@@ -38,9 +38,8 @@ function openApp(id, App) {
 function refreshEffects() {
 	const { size, rows } = effectLayout(
 		game.settings.get(MODULE_ID, "effectSize"),
-		canvas.dimensions.size,
-		this.document.height,
-		canvas.dimensions.uiScale
+		canvas.dimensions.uiScale ?? canvas.dimensions.size / 100,
+		this.document.height
 	);
 	const bg = this.effects.bg.clear().beginFill(0x000000, 0.4)
 		.lineStyle(1.0, 0x000000);
@@ -125,6 +124,10 @@ Hooks.once("ready", async () => {
 	EnhancedConditions._updateStatusEffects(map);
 
 	if (!isActiveGM()) return;
+	if (!defaultMap.length) {
+		console.warn("Ironsworn Impacts | The default condition map could not be loaded; keeping the stored map.");
+		return;
+	}
 
 	const defaultMaps = defaultMap.length ? { [game.system.id]: defaultMap } : {};
 	if (!sameJSON(game.settings.get(MODULE_ID, "defaultConditionMaps"), defaultMaps)) {

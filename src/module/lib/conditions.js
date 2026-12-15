@@ -82,6 +82,8 @@ export function mergeStatusEffects(coreEffects, conditionEffects, { removeDefaul
 export function selectActiveMap({ mapType, storedMap, defaultMap }) {
 	const stored = Array.isArray(storedMap) ? storedMap : [];
 	const defaults = Array.isArray(defaultMap) ? defaultMap : [];
+	// Without defaults (the file failed to load) keep whatever is stored rather than clearing it.
+	if (!defaults.length) return { map: stored, mapType: mapType || "default" };
 	if (!mapType || mapType === "default") return { map: defaults, mapType: "default" };
 	if (!stored.length) return { map: defaults, mapType: "default" };
 	return { map: stored, mapType };

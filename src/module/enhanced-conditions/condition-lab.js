@@ -191,11 +191,12 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 	 * @returns {object}
 	 */
 	_buildSubmitData() {
-		const map = this.displayedMap ?? this.map;
-		const baseData = map?.reduce((acc, entry, index) => {
-			acc[`id-${index}`] = entry.id;
-			return acc;
-		}, {}) ?? {};
+		// Read the ids from the rendered rows: their order is what the numbered fields follow, whatever the sort
+		// and filter state of this.displayedMap.
+		const rows = [...(this.element?.querySelectorAll?.("li.row[data-condition-id]") ?? [])];
+		const ids = rows.length ? rows.map((row) => row.dataset.conditionId) : (this.displayedMap ?? this.map ?? [])
+			.map((entry) => entry.id);
+		const baseData = Object.fromEntries(ids.map((id, index) => [`id-${index}`, id]));
 
 		// collect current form values
 		const form = this.element?.querySelector ? this.element : null;
@@ -411,7 +412,8 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 		const input = event.target;
 		const inputValue = input?.value;
 		this.filterValue = inputValue ?? "";
-		this.displayedMap = this._filterMapByName(this.map, this.filterValue);
+		const filtered = this._filterMapByName(this.map, this.filterValue);
+		this.displayedMap = this.sortDirection ? this._sortMapByName(filtered, this.sortDirection) : filtered;
 		this.displayedRowIds = this.displayedMap.filter((r) => !r.hidden).map((r) => r.id);
 
 		const conditionRowEls = this.element.querySelectorAll("li.row");

@@ -50,7 +50,7 @@ export class Triggler {
 		if (removeNames.length) await EnhancedConditions.removeCondition(removeNames, actor, { warn: false });
 
 		const token = actor.token ?? actor.getActiveTokens?.(true, true)?.[0] ?? null;
-		for (const macro of macros) await macro.execute({ actor, token });
+		for (const macro of macros) await macro.execute({ actor, token, impactActor: actor });
 	}
 
 	/**

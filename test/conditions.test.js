@@ -104,6 +104,12 @@ describe("selectActiveMap", () => {
 		expect(selectActiveMap({ mapType: "other", storedMap: custom, defaultMap: defaults }).map).toBe(custom);
 	});
 
+	it("keeps the stored map when the defaults could not be loaded (regression)", () => {
+		expect(selectActiveMap({ mapType: "default", storedMap: custom, defaultMap: [] }))
+			.toEqual({ map: custom, mapType: "default" });
+		expect(selectActiveMap({ mapType: "", storedMap: [], defaultMap: undefined }).map).toEqual([]);
+	});
+
 	it("falls back to the defaults when a custom map is empty", () => {
 		expect(selectActiveMap({ mapType: "custom", storedMap: [], defaultMap: defaults }).mapType).toBe("default");
 	});

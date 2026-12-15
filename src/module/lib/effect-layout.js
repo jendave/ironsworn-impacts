@@ -11,17 +11,18 @@ export const EFFECT_SIZES = {
 
 /**
  * Icon size and icons per column for a token
+ * The size follows canvas.dimensions.uiScale, which is the grid size / 100 times the user's UI scale (Foundry v13
+ * and v14). "small" matches core's own 20px icons on a 100px grid.
  * @param {string} sizeKey       The "effectSize" setting (small, medium, large, xLarge)
- * @param {number} gridSize      canvas.dimensions.size
+ * @param {number} uiScale       canvas.dimensions.uiScale
  * @param {number} tokenHeight   The token's height in grid units
- * @param {number} [uiScale]     canvas.dimensions.uiScale (Foundry v14), 1 when absent
  * @returns {{size: number, rows: number}}
  */
-export function effectLayout(sizeKey, gridSize, tokenHeight, uiScale = 1) {
+export function effectLayout(sizeKey, uiScale, tokenHeight) {
 	const { multiplier, divisor } = EFFECT_SIZES[sizeKey] ?? EFFECT_SIZES.small;
 	const scale = Number.isFinite(uiScale) && uiScale > 0 ? uiScale : 1;
 	return {
-		size: Math.round(gridSize / 2 / 5) * multiplier * scale,
+		size: 10 * multiplier * scale,
 		rows: Math.max(1, Math.floor(tokenHeight * divisor))
 	};
 }

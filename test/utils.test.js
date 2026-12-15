@@ -58,25 +58,29 @@ describe("ids and names", () => {
 });
 
 describe("effect layout", () => {
-	it("sizes icons by the effect size setting", () => {
-		expect(effectLayout("small", 100, 1)).toEqual({ size: 20, rows: 5 });
-		expect(effectLayout("medium", 100, 1)).toEqual({ size: 25, rows: 4 });
-		expect(effectLayout("xLarge", 100, 2)).toEqual({ size: 50, rows: 4 });
+	it("sizes icons by the effect size setting, matching core's 20px icons at scale 1", () => {
+		expect(effectLayout("small", 1, 1)).toEqual({ size: 20, rows: 5 });
+		expect(effectLayout("medium", 1, 1)).toEqual({ size: 25, rows: 4 });
+		expect(effectLayout("xLarge", 1, 2)).toEqual({ size: 50, rows: 4 });
 	});
 
-	it("falls back to small for an unknown setting instead of throwing", () => {
-		expect(effectLayout("huge", 100, 1)).toEqual(effectLayout("small", 100, 1));
-		expect(effectLayout(undefined, 100, 1)).toEqual(effectLayout("small", 100, 1));
+	it("scales once with the grid (uiScale already includes the grid size) (regression)", () => {
+		// A 200px grid has uiScale 2: icons double, and five small icons still fit a 1x1 token (5 × 40 = 200).
+		const { size, rows } = effectLayout("small", 2, 1);
+		expect(size).toBe(40);
+		expect(size * rows).toBe(200);
+		expect(effectLayout("small", 0.5, 1).size).toBe(10);
 	});
 
-	it("applies the v14 UI scale and ignores invalid scales", () => {
-		expect(effectLayout("small", 100, 1, 2).size).toBe(40);
-		expect(effectLayout("small", 100, 1, undefined).size).toBe(20);
-		expect(effectLayout("small", 100, 1, 0).size).toBe(20);
+	it("falls back to small for an unknown setting, and to scale 1 for an invalid scale", () => {
+		expect(effectLayout("huge", 1, 1)).toEqual(effectLayout("small", 1, 1));
+		expect(effectLayout(undefined, 1, 1)).toEqual(effectLayout("small", 1, 1));
+		expect(effectLayout("small", undefined, 1).size).toBe(20);
+		expect(effectLayout("small", 0, 1).size).toBe(20);
 	});
 
 	it("always has at least one row", () => {
-		expect(effectLayout("small", 100, 0.1).rows).toBe(1);
+		expect(effectLayout("small", 1, 0.1).rows).toBe(1);
 	});
 
 	it("fills columns top to bottom", () => {
