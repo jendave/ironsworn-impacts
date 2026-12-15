@@ -1,5 +1,6 @@
 {
 	"system": "foundry-ironsworn",
+	"version": 2,
 	"map": [
 		{
 			"id": "wounded",
@@ -22,14 +23,7 @@
 			"options": {
 				"overlay": false,
 				"removeOthers": false,
-				"outputChat": false,
-				"markDefeated": false,
-				"dead": false,
-				"invisible": false,
-				"blind": false,
-				"burrow": false,
-				"hover": false,
-				"fly": false
+				"markDefeated": false
 			}
 		},
 		{
@@ -51,7 +45,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -73,7 +69,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -95,7 +93,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -117,7 +117,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -139,7 +141,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -161,7 +165,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -183,7 +189,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -205,7 +213,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -227,7 +237,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -249,7 +261,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -271,7 +285,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -293,7 +309,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -315,7 +333,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		},
 		{
@@ -337,7 +357,9 @@
 				}
 			],
 			"options": {
-				"outputChat": false
+				"removeOthers": false,
+				"markDefeated": false,
+				"overlay": false
 			}
 		}
 	]

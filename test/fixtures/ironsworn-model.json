@@ -1,0 +1,31 @@
+{
+	"system": "1.28.5",
+	"debility": {
+		"character": [
+			"corrupted",
+			"cursed",
+			"encumbered",
+			"maimed",
+			"shaken",
+			"tormented",
+			"unprepared",
+			"wounded",
+			"permanentlyharmed",
+			"traumatized",
+			"doomed",
+			"indebted",
+			"battered",
+			"custom1",
+			"custom2"
+		],
+		"starship": [
+			"battered",
+			"cursed"
+		]
+	},
+	"combatPositions": [
+		"inControl",
+		"inABadSpot",
+		"none"
+	]
+}

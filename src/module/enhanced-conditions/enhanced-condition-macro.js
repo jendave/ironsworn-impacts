@@ -1,3 +1,5 @@
+import { saveConditionChanges } from "./save-condition.js";
+
 const { HandlebarsApplicationMixin, ApplicationV2 } = foundry.applications.api;
 
 /**
@@ -8,12 +10,11 @@ export default class EnhancedConditionMacroConfig extends HandlebarsApplicationM
 		super(options);
 		this.object = object ?? {};
 		this.object.macros = this.object.macros ?? [];
-		this.initialObject = foundry.utils.duplicate(this.object);
 	}
 
 	static DEFAULT_OPTIONS = {
-		id: "cub-enhanced-condition-macro-config",
-		window: { title: "CLT.ENHANCED_CONDITIONS.MacroConfig.Title" },
+		id: "ironsworn-impacts-enhanced-condition-macro-config",
+		window: { title: "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.MacroConfig.Title" },
 		position: { width: 400, height: "auto" },
 		classes: ["sheet"],
 		form: {
@@ -61,19 +62,10 @@ export default class EnhancedConditionMacroConfig extends HandlebarsApplicationM
 	}
 
 	static async #onSubmit(_event, _form, formData) {
-		const data = formData.object;
-		this.object.macros = [];
-
-		for (const field in data) {
-			const type = field.split("-").slice(-1).pop() ?? "";
-			this.object.macros.push({ id: data[field], type });
-		}
-
-		const map = game.clt.conditions;
-		const newMap = foundry.utils.duplicate(map);
-		const conditionIndex = newMap.findIndex((c) => c.id === this.object.id);
-		newMap[conditionIndex] = this.object;
-		await game.settings.set("ironsworn-impacts", "activeConditionMap", newMap);
-		this.close();
+		const macros = Object.entries(formData.object)
+			.filter(([field, id]) => field.startsWith("macro-select-") && id)
+			.map(([field, id]) => ({ id, type: field.replace("macro-select-", "") }));
+		this.object.macros = macros;
+		if (await saveConditionChanges(this.object.id, { macros })) await this.close();
 	}
 }

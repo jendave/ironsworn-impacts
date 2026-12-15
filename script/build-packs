@@ -15,7 +15,14 @@ set -eu
 for src in json-packs/*/; do
 	pack=${src%*/}  # remove the trailing "/"
 	pack=${pack##*/} # get everything after the final "/"
-	(
-		npx fvtt package --id ironsworn-impacts --type Module pack "${pack}" -c --json --in "${src}" --out "dist/packs"
-	)
+	if ! output=$(npx fvtt package --id ironsworn-impacts --type Module pack "${pack}" -c --json --in "${src}" --out "dist/packs" 2>&1); then
+		echo "${output}" >&2
+		if grep -q "LOCK\|LEVEL_LOCKED" <<<"${output}"; then
+			echo "" >&2
+			echo "dist/packs/${pack} is open in another process, usually a running Foundry server with this" >&2
+			echo "module linked to dist/. Return to the setup screen (or stop Foundry) and build again." >&2
+		fi
+		exit 1
+	fi
+	echo "${output}"
 done

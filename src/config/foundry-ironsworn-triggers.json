@@ -1,5 +1,6 @@
 {
     "system": "foundry-ironsworn",
+    "version": 2,
     "triggers": [
         {
             "id": "10n0g3iG55y6Fkyt",
@@ -13,7 +14,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.tormented. = true"
+            "text": "debility.tormented = true"
         },
         {
             "id": "TjJGAeO6OtRHokOW",
@@ -27,7 +28,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.tormented. = false"
+            "text": "debility.tormented = false"
         },
         {
             "id": "VPlXHcbeTBP7RuFl",
@@ -41,7 +42,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.wounded. = true"
+            "text": "debility.wounded = true"
         },
         {
             "id": "Fz8KMBU1T1i77lxp",
@@ -55,7 +56,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.shaken. = true"
+            "text": "debility.shaken = true"
         },
         {
             "id": "FSMYY8gWADxmjpT9",
@@ -69,7 +70,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.shaken. = false"
+            "text": "debility.shaken = false"
         },
         {
             "id": "SwzYlQ8nsmuCFoSM",
@@ -83,7 +84,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.wounded. = false"
+            "text": "debility.wounded = false"
         },
         {
             "id": "OQcu1SYjS6bo8tUe",
@@ -97,7 +98,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.unprepared. = true"
+            "text": "debility.unprepared = true"
         },
         {
             "id": "GiUIoa9xw7Wlkvyf",
@@ -111,7 +112,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.unprepared. = false"
+            "text": "debility.unprepared = false"
         },
         {
             "id": "spvHgK3Q64appmQD",
@@ -125,7 +126,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.permanentlyharmed. = true"
+            "text": "debility.permanentlyharmed = true"
         },
         {
             "id": "laUmCScXOonPeIcb",
@@ -139,7 +140,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.permanentlyharmed. = false"
+            "text": "debility.permanentlyharmed = false"
         },
         {
             "id": "4CCSqJNdEQkV8D9M",
@@ -153,7 +154,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.traumatized. = true"
+            "text": "debility.traumatized = true"
         },
         {
             "id": "a2SivDvyqKy2XabY",
@@ -167,7 +168,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.traumatized. = false"
+            "text": "debility.traumatized = false"
         },
         {
             "id": "6xMjbHVetdRRYE1e",
@@ -181,7 +182,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.doomed. = true"
+            "text": "debility.doomed = true"
         },
         {
             "id": "WR7jXkkinVmhN6CF",
@@ -195,7 +196,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.doomed. = false"
+            "text": "debility.doomed = false"
         },
         {
             "id": "jIGIWS0IsIigVEW7",
@@ -209,7 +210,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.indebted. = true"
+            "text": "debility.indebted = true"
         },
         {
             "id": "COMMKeT1hjfgYkYP",
@@ -223,7 +224,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.indebted. = false"
+            "text": "debility.indebted = false"
         },
         {
             "id": "UFfuScwlwdqJ0Jbm",
@@ -237,7 +238,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.battered. = true"
+            "text": "debility.battered = true"
         },
         {
             "id": "B7odxDjZYNsjjvRc",
@@ -251,7 +252,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.battered. = false"
+            "text": "debility.battered = false"
         },
         {
             "id": "pjMv95q7XSsRJbJ6",
@@ -265,7 +266,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.cursed. = true"
+            "text": "debility.cursed = true"
         },
         {
             "id": "6MibPWsFRJDSvSdW",
@@ -279,7 +280,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.cursed. = false"
+            "text": "debility.cursed = false"
         },
         {
             "id": "Ahr5uwoB5oVYhkzB",
@@ -293,7 +294,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.maimed. = true"
+            "text": "debility.maimed = true"
         },
         {
             "id": "ac7Squz32GiVupDO",
@@ -307,7 +308,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.maimed. = false"
+            "text": "debility.maimed = false"
         },
         {
             "id": "ZJRSnVMIjunXRuHj",
@@ -321,7 +322,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.corrupted. = true"
+            "text": "debility.corrupted = true"
         },
         {
             "id": "dLd5ka7mKLtcPmji",
@@ -335,7 +336,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.corrupted. = false"
+            "text": "debility.corrupted = false"
         },
         {
             "id": "7pbgYnd5Rk4pV5wR",
@@ -349,7 +350,7 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.encumbered. = true"
+            "text": "debility.encumbered = true"
         },
         {
             "id": "Mc0aX1B1jby71w7T",
@@ -363,90 +364,80 @@
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "debility.encumbered. = false"
+            "text": "debility.encumbered = false"
         },
         {
             "id": "brWWUoJoqv4uDDmi",
             "triggerType": "advanced",
-            "advancedName": "system.combatPosition. = inABadSpot",
+            "advancedName": "system.combatPosition = inABadSpot",
             "advancedActorProperty": "system.combatPosition",
             "advancedActorProperty2": "",
-            "advancedTokenProperty": "",
-            "advancedTokenProperty2": "",
             "advancedOperator": "eq",
             "advancedValue": "inABadSpot",
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "system.combatPosition. = inABadSpot",
+            "text": "system.combatPosition = inABadSpot",
             "value": "inABadSpot",
             "operator": "eq"
         },
         {
             "id": "rsWEOrP5T7ZpRNto",
             "triggerType": "advanced",
-            "advancedName": "system.combatPosition. = none",
+            "advancedName": "system.combatPosition = none",
             "advancedActorProperty": "system.combatPosition",
             "advancedActorProperty2": "",
-            "advancedTokenProperty": "system.combatPosition",
-            "advancedTokenProperty2": "",
             "advancedOperator": "eq",
             "advancedValue": "none",
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "system.combatPosition. = none",
+            "text": "system.combatPosition = none",
             "value": "none",
             "operator": "eq"
         },
         {
             "id": "jDyV54XhADS4hfPM",
             "triggerType": "advanced",
-            "advancedName": "system.combatPosition. = inControl",
+            "advancedName": "system.combatPosition = inControl",
             "advancedActorProperty": "system.combatPosition",
             "advancedActorProperty2": "",
-            "advancedTokenProperty": "system.combatPosition",
-            "advancedTokenProperty2": "",
             "advancedOperator": "eq",
             "advancedValue": "inControl",
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "system.combatPosition. = inControl",
+            "text": "system.combatPosition = inControl",
             "value": "inControl",
             "operator": "eq"
         },
         {
             "id": "HDPzsmosDdLcPv2r",
             "triggerType": "advanced",
-            "advancedName": "system.combatPosition. <> inABadSpot",
+            "advancedName": "system.combatPosition ≠ inABadSpot",
             "advancedActorProperty": "system.combatPosition",
             "advancedActorProperty2": "",
-            "advancedTokenProperty": "",
-            "advancedTokenProperty2": "",
             "advancedOperator": "ne",
             "advancedValue": "inABadSpot",
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "system.combatPosition. <> inABadSpot",
+            "text": "system.combatPosition ≠ inABadSpot",
             "value": "inABadSpot",
             "operator": "ne"
         },
         {
             "id": "heZzgyvhT5QuYtz2",
             "triggerType": "advanced",
-            "advancedName": "system.combatPosition. <> inControl",
+            "advancedName": "system.combatPosition ≠ inControl",
             "advancedActorProperty": "system.combatPosition",
             "advancedActorProperty2": "",
-            "advancedTokenProperty": "system.combatPosition",
-            "advancedTokenProperty2": "",
             "advancedOperator": "ne",
             "advancedValue": "inControl",
             "pcOnly": false,
             "npcOnly": false,
             "notZero": false,
-            "text": "system.combatPosition. <> inControl",
+            "text": "system.combatPosition ≠ inControl",
             "value": "inControl",
             "operator": "ne"
         }

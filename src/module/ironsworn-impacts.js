@@ -1,373 +1,231 @@
-/* -------------------------------------------- */
-/*                    Imports                   */
-/* -------------------------------------------- */
+import { ConditionLab } from "./enhanced-conditions/condition-lab.js";
+import { EnhancedConditions } from "./enhanced-conditions/enhanced-conditions.js";
+import { prepareMap, selectActiveMap } from "./lib/conditions.js";
+import { planTriggers, sameJSON, triggersFromDefaults } from "./lib/defaults.js";
+import { effectLayout, effectPosition } from "./lib/effect-layout.js";
 import { registerSettings } from "./settings.js";
 import { Sidekick } from "./sidekick.js";
-
-/* ------------------ Gadgets ----------------- */
-
-import { EnhancedConditions } from "./enhanced-conditions/enhanced-conditions.js";
-
-/* ------------------- Utils ------------------ */
-
-import { ConditionLab } from "./enhanced-conditions/condition-lab.js";
 import { TrigglerForm } from "./triggler/triggler-form.js";
 import { Triggler } from "./triggler/triggler.js";
 
+const MODULE_ID = "ironsworn-impacts";
+const TRIGGERS_PATH = "modules/ironsworn-impacts/config/foundry-ironsworn-triggers.json";
+
+/**
+ * Whether this client is the one GM that handles world-level work (one active GM per world)
+ * @returns {boolean}
+ */
+function isActiveGM() {
+	return game.users.activeGM?.isSelf ?? false;
+}
+
+/**
+ * Bring an open app to the front, or open a new one
+ * @param {string} id      The app id
+ * @param {Function} App   The app class
+ */
+function openApp(id, App) {
+	const existing = foundry.applications.instances.get(id);
+	if (existing) existing.bringToFront();
+	else new App().render(true);
+}
+
+/**
+ * Lay out a token's status effect icons in a grid sized by the "effectSize" setting
+ * Registered as a libWrapper OVERRIDE of Token#_refreshEffects.
+ * @this {Token}
+ */
+function refreshEffects() {
+	const { size, rows } = effectLayout(
+		game.settings.get(MODULE_ID, "effectSize"),
+		canvas.dimensions.size,
+		this.document.height,
+		canvas.dimensions.uiScale
+	);
+	const bg = this.effects.bg.clear().beginFill(0x000000, 0.4)
+		.lineStyle(1.0, 0x000000);
+	let i = 0;
+	for (const effect of this.effects.children) {
+		if (effect === bg) continue;
+		if (effect === this.effects.overlay) {
+			const { width, height } = this.document.getSize();
+			effect.width = effect.height = Math.min(width * 0.6, height * 0.6);
+			effect.position = this.document.getCenterPoint({ x: 0, y: 0 });
+			effect.anchor.set(0.5, 0.5);
+		} else {
+			const { x, y } = effectPosition(i, size, rows);
+			effect.width = effect.height = size;
+			effect.x = x;
+			effect.y = y;
+			bg.drawRoundedRect(x + 1, y + 1, size - 2, size - 2, 2);
+			i++;
+		}
+	}
+}
+
 /* -------------------------------------------- */
-/*                    System                    */
+/*                     Init                     */
 /* -------------------------------------------- */
 
-/* ------------------- Init ------------------- */
-
-Hooks.on("i18nInit", () => {
+Hooks.once("i18nInit", () => {
 	registerSettings();
 
-	// Assign the namespace Object if it already exists or instantiate it as an object if not
+	game.ironswornImpacts = EnhancedConditions;
+	// Alias kept for macros written for Condition Lab & Triggler; the two modules can't be active together.
 	game.clt = EnhancedConditions;
-	ui.clt = {};
+	ui.ironswornImpacts = {};
 
-	// Execute housekeeping
 	Sidekick.loadTemplates();
 
-	// Keybinds
-	game.keybindings.register("ironsworn-impacts", "openConditionLab", {
-		name: "CLT.KEYBINDINGS.openConditionLab.name",
-		onDown: () => {
-			new ConditionLab().render(true);
-		},
+	game.keybindings.register(MODULE_ID, "openConditionLab", {
+		name: "IRONSWORN_IMPACTS.KEYBINDINGS.openConditionLab.name",
+		onDown: () => openApp(ConditionLab.DEFAULT_OPTIONS.id, ConditionLab),
 		restricted: true,
 		precedence: CONST.KEYBINDING_PRECEDENCE.NORMAL
 	});
-	game.keybindings.register("ironsworn-impacts", "openTriggler", {
-		name: "CLT.KEYBINDINGS.openTriggler.name",
-		onDown: () => {
-			new TrigglerForm().render(true);
-		},
+	game.keybindings.register(MODULE_ID, "openTriggler", {
+		name: "IRONSWORN_IMPACTS.KEYBINDINGS.openTriggler.name",
+		onDown: () => openApp(TrigglerForm.DEFAULT_OPTIONS.id, TrigglerForm),
 		restricted: true,
 		precedence: CONST.KEYBINDING_PRECEDENCE.NORMAL
 	});
 
-	// Wrappers
-	if (!game.modules.get("status-halo")?.active && !game.modules.get("illandril-token-hud-scale")?.active) {
-		const effectSizes = {
-			xLarge: {
-				multiplier: 5,
-				divisor: 2
-			},
-			large: {
-				multiplier: 3.3,
-				divisor: 3
-			},
-			medium: {
-				multiplier: 2.5,
-				divisor: 4
-			},
-			small: {
-				multiplier: 2,
-				divisor: 5
-			}
-		};
-		libWrapper.register(
-			"ironsworn-impacts",
-			"foundry.canvas.placeables.Token.prototype._refreshEffects",
-			function () {
-				const effectSize = game.settings.get("ironsworn-impacts", "effectSize");
-				// Use the default values if no setting found
-				const { multiplier = 2, divisor = 5 } = effectSizes[effectSize];
-
-				let i = 0;
-				const size = Math.round(canvas.dimensions.size / 2 / 5) * multiplier;
-				const rows = Math.floor(this.document.height * divisor);
-
-				const bg = this.effects.bg.clear().beginFill(0x000000, 0.4)
-					.lineStyle(1.0, 0x000000);
-				for (const effect of this.effects.children) {
-					if (effect === bg) continue;
-
-					if (effect === this.effects.overlay) {
-						const fallbackSize = {
-							width: this.document.width * canvas.dimensions.size,
-							height: this.document.height * canvas.dimensions.size
-						};
-						const { width, height } = this.document.getSize?.() ?? this.getSize?.() ?? fallbackSize;
-						const size = Math.min(width * 0.6, height * 0.6);
-						effect.width = effect.height = size;
-						effect.position = this.document.getCenterPoint?.({ x: 0, y: 0 })
-							?? this.getCenterPoint?.({ x: 0, y: 0 });
-						effect.anchor.set(0.5, 0.5);
-					} else {
-						effect.width = effect.height = size;
-						effect.x = Math.floor(i / rows) * size;
-						effect.y = (i % rows) * size;
-						bg.drawRoundedRect(effect.x + 1, effect.y + 1, size - 2, size - 2, 2);
-						i++;
-					}
-				}
-			},
-			"OVERRIDE"
-		);
-	}
-});
-
-Hooks.on("ready", async () => {
-	game.clt.CoreStatusEffects = foundry.utils.deepClone(CONFIG.statusEffects);
-	game.clt.CoreSpecialStatusEffects = foundry.utils.deepClone(CONFIG.specialStatusEffects);
-	game.clt.supported = false;
-	let defaultMaps = game.settings.get("ironsworn-impacts", "defaultConditionMaps");
-	let conditionMap = game.settings.get("ironsworn-impacts", "activeConditionMap");
-
-	const mapType = game.settings.get("ironsworn-impacts", "conditionMapType");
-
-	// If there's no defaultMaps or defaultMaps doesn't include game system, check storage then set appropriately
-	if (
-		game.user.isGM
-		&& (
-			!defaultMaps
-			|| Object.keys(defaultMaps).length === 0
-			|| !Object.keys(defaultMaps).includes(game.system.id)
-		)
-	) {
-		defaultMaps = await EnhancedConditions._loadDefaultMaps();
-		game.settings.set("ironsworn-impacts", "defaultConditionMaps", defaultMaps);
-	}
-
-	// If map type is not set and a default map exists for the system, set maptype to default
-	if (!mapType && defaultMaps instanceof Object && Object.keys(defaultMaps).includes(game.system.id)) {
-		game.settings.set("ironsworn-impacts", "conditionMapType", "default");
-	}
-
-	// When mapType is "default", always reload from the config file rather than trusting the stored map,
-	// which can become corrupted (e.g. populated with engine defaults instead of system conditions).
-	const systemDefault = defaultMaps instanceof Object ? defaultMaps[game.system.id] : null;
-	if (mapType === "default" && systemDefault?.length) {
-		conditionMap = systemDefault;
-		if (game.user.isGM) {
-			game.settings.set("ironsworn-impacts", "activeConditionMap", conditionMap);
-		}
-	} else if (!conditionMap.length) {
-		// No stored map — load from defaults
-		conditionMap = EnhancedConditions.getDefaultMap(defaultMaps);
-		if (game.user.isGM && conditionMap.length) {
-			game.settings.set("ironsworn-impacts", "activeConditionMap", conditionMap);
-		}
-	}
-
-	// If map type is not set, now set to default
-	if (!mapType && conditionMap.length) {
-		game.settings.set("ironsworn-impacts", "conditionMapType", "default");
-	}
-
-	// Auto-load default triggers on first use if none are stored
-	if (game.user.isGM) {
-		const storedTriggers = game.settings.get("ironsworn-impacts", "storedTriggers");
-		if (!storedTriggers?.length) {
-			try {
-				const triggersPath = `modules/ironsworn-impacts/config/${game.system.id}-triggers.json`;
-				const response = await fetch(triggersPath);
-				if (response.ok) {
-					const json = await response.json();
-					const triggers = Triggler.triggersFromJson(json);
-					if (triggers?.length) {
-						await game.settings.set("ironsworn-impacts", "storedTriggers", triggers);
-					}
-				}
-			} catch(e) {
-				// No default triggers file for this system — that's fine
-			}
-		}
-	}
-
-	// Update status icons accordingly
-	if (game.user.isGM) {
-		// CONFIG.statusEffects
-		// CONFIG.specialStatusEffects
-	}
-	// const specialStatusEffectMap = game.settings.get("ironsworn-impacts", "specialStatusEffectMapping");
-	if (conditionMap.length) EnhancedConditions._updateStatusEffects(conditionMap);
-	setInterval(EnhancedConditions.updateConditionTimestamps, 15000);
-
-	// Save the active condition map to a convenience property
-	game.clt.conditions = conditionMap;
-
-	game.clt.supported = true;
-
-	// v14+: update existing ironsworn-impacts effects to show icons (they default to CONDITIONAL, only shown when temporary)
-	if (game.user.isGM && CONST.ACTIVE_EFFECT_SHOW_ICON !== undefined) {
-		for (const actor of game.actors) {
-			const toUpdate = actor.effects
-				.filter(e => e.getFlag("ironsworn-impacts", "conditionId") && e.showIcon !== CONST.ACTIVE_EFFECT_SHOW_ICON.ALWAYS)
-				.map(e => ({ _id: e.id, showIcon: CONST.ACTIVE_EFFECT_SHOW_ICON.ALWAYS }));
-			if (toUpdate.length) await actor.updateEmbeddedDocuments("ActiveEffect", toUpdate);
+	if (game.settings.settings.has(`${MODULE_ID}.effectSize`)) {
+		try {
+			libWrapper.register(
+				MODULE_ID,
+				"foundry.canvas.placeables.Token.prototype._refreshEffects",
+				refreshEffects,
+				"OVERRIDE"
+			);
+		} catch(error) {
+			console.warn("Ironsworn Impacts | Another module already lays out token effects; effect size is disabled.", error);
 		}
 	}
 });
 
 /* -------------------------------------------- */
-/*                    Entity                    */
+/*                     Ready                    */
 /* -------------------------------------------- */
 
-/* ------------------- Actor ------------------ */
+Hooks.once("ready", async () => {
+	const api = game.ironswornImpacts;
+	api.CoreStatusEffects = [...CONFIG.statusEffects].map((effect) => foundry.utils.deepClone(effect));
 
-Hooks.on("updateActor", (actor, updateData, options, userId) => {
-	// Workaround for actor array returned in hook for non triggering clients
+	const [mapFile, triggersFile] = await Promise.all([
+		EnhancedConditions._loadDefaultMapFile(),
+		Sidekick.fetchJson(TRIGGERS_PATH)
+	]);
+	const defaultMap = mapFile?.system === game.system.id ? prepareMap(mapFile.map) : [];
+	const storedMapType = game.settings.get(MODULE_ID, "conditionMapType");
+	const storedMap = game.settings.get(MODULE_ID, "activeConditionMap");
+	const { map, mapType } = selectActiveMap({ mapType: storedMapType, storedMap, defaultMap });
+
+	api.conditions = map;
+	EnhancedConditions._updateStatusEffects(map);
+
+	if (!isActiveGM()) return;
+
+	const defaultMaps = defaultMap.length ? { [game.system.id]: defaultMap } : {};
+	if (!sameJSON(game.settings.get(MODULE_ID, "defaultConditionMaps"), defaultMaps)) {
+		await game.settings.set(MODULE_ID, "defaultConditionMaps", defaultMaps);
+	}
+	if (mapType !== storedMapType) await game.settings.set(MODULE_ID, "conditionMapType", mapType);
+	if (!sameJSON(map, storedMap)) await game.settings.set(MODULE_ID, "activeConditionMap", map);
+
+	const versions = game.settings.get(MODULE_ID, "defaultsVersion") ?? {};
+	if (triggersFile?.system === game.system.id) {
+		const triggers = planTriggers({
+			stored: game.settings.get(MODULE_ID, "storedTriggers"),
+			defaults: triggersFromDefaults(triggersFile),
+			defaultsVersion: triggersFile.version ?? 0,
+			seededVersion: versions.triggers ?? null
+		});
+		if (triggers) await game.settings.set(MODULE_ID, "storedTriggers", triggers);
+	}
+	const newVersions = { map: mapFile?.version ?? 0, triggers: triggersFile?.version ?? 0 };
+	if (!sameJSON(versions, newVersions)) await game.settings.set(MODULE_ID, "defaultsVersion", newVersions);
+
+	// v14: condition effects created before this version default to CONDITIONAL and stay hidden; show them always.
+	if (CONST.ACTIVE_EFFECT_SHOW_ICON !== undefined) {
+		const actors = new Set(game.actors);
+		for (const scene of game.scenes) {
+			for (const token of scene.tokens) if (!token.actorLink && token.actor) actors.add(token.actor);
+		}
+		for (const actor of actors) {
+			const updates = actor.effects
+				.filter((e) => e.getFlag(MODULE_ID, "conditionId") && e.showIcon !== CONST.ACTIVE_EFFECT_SHOW_ICON.ALWAYS)
+				.map((e) => ({ _id: e.id, showIcon: CONST.ACTIVE_EFFECT_SHOW_ICON.ALWAYS }));
+			if (updates.length) await actor.updateEmbeddedDocuments("ActiveEffect", updates);
+		}
+	}
+});
+
+/* -------------------------------------------- */
+/*                   Documents                  */
+/* -------------------------------------------- */
+
+Hooks.on("updateActor", (actor, update, options, userId) => {
+	// Only the client that made the change evaluates triggers, so each trigger runs once.
 	if (game.userId !== userId) return;
-	Triggler._processUpdate(actor, updateData, "system");
+	Triggler._processUpdate(actor, update, "system");
 });
 
-/* --------------- Active Effect -------------- */
-
-Hooks.on("createActiveEffect", (effect, options, userId) => {
-	if (!game.user.isGM || game.userId !== userId) return;
-	EnhancedConditions._processActiveEffectChange(effect, "create");
+// One client (the active GM) runs condition options and macros, whoever created or deleted the effect.
+Hooks.on("createActiveEffect", (effect) => {
+	if (isActiveGM()) EnhancedConditions._processActiveEffectChange(effect, "create");
 });
 
-Hooks.on("deleteActiveEffect", (effect, options, userId) => {
-	if (!game.user.isGM || game.userId !== userId) return;
-	EnhancedConditions._processActiveEffectChange(effect, "delete");
+Hooks.on("deleteActiveEffect", (effect) => {
+	if (isActiveGM()) EnhancedConditions._processActiveEffectChange(effect, "delete");
 });
 
-/* ------------------ Combat ------------------ */
+/* -------------------------------------------- */
+/*                      UI                      */
+/* -------------------------------------------- */
 
-Hooks.on("updateCombat", () => {});
-
-/* ------------------- Misc ------------------- */
-
-Hooks.on("renderSettingsConfig", (app, html, data, ...others) => {
-	const htmlEl = html instanceof HTMLElement ? html : html[0];
-	const trigglerMenu = htmlEl.querySelector("button[data-key=\"ironsworn-impacts.trigglerMenu\"]");
-	if (trigglerMenu) {
-		const exclamationMark = trigglerMenu.children[0];
-		exclamationMark.style.margin = "0 -6px";
-		const rightChevron = document.createElement("i");
-		rightChevron.classList.add("fas", "fa-angle-right");
-		trigglerMenu.insertBefore(rightChevron, exclamationMark);
-		const leftChevron = document.createElement("i");
-		leftChevron.classList.add("fas", "fa-angle-left");
-		exclamationMark.after(leftChevron);
-	}
+Hooks.on("renderSettingsConfig", (app, html) => {
+	const trigglerMenu = html.querySelector(`button[data-key="${MODULE_ID}.trigglerMenu"]`);
+	const exclamationMark = trigglerMenu?.children[0];
+	if (!exclamationMark) return;
+	exclamationMark.style.margin = "0 -6px";
+	const rightChevron = document.createElement("i");
+	rightChevron.classList.add("fas", "fa-angle-right");
+	trigglerMenu.insertBefore(rightChevron, exclamationMark);
+	const leftChevron = document.createElement("i");
+	leftChevron.classList.add("fas", "fa-angle-left");
+	exclamationMark.after(leftChevron);
 });
 
-Hooks.on("renderMacroConfig", (app, html, data) => {
-	const htmlEl = html instanceof HTMLElement ? html : html[0];
-	const typeSelect = htmlEl.querySelector("select[name='type']");
-	const typeSelectDiv = typeSelect?.closest("div");
-	const macro = app.document ?? app.object;
-	if (!macro) return;
-	const flag = macro.getFlag("ironsworn-impacts", "macroTrigger");
-	const triggers = game.settings.get("ironsworn-impacts", "storedTriggers");
+Hooks.on("renderMacroConfig", (app, html) => {
+	const macro = app.document;
+	const typeGroup = html.querySelector("select[name='type']")?.closest(".form-group");
+	if (!macro || !typeGroup) return;
 
 	const select = foundry.applications.fields.createSelectInput({
-		name: "flags.ironsworn-impacts.macroTrigger",
-		options: triggers,
-		value: flag,
-		blank: "CLT.ENHANCED_CONDITIONS.MacroConfig.NoTriggerSet",
+		name: `flags.${MODULE_ID}.macroTrigger`,
+		options: game.settings.get(MODULE_ID, "storedTriggers"),
+		value: macro.getFlag(MODULE_ID, "macroTrigger"),
+		blank: "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.MacroConfig.NoTriggerSet",
 		localize: true,
 		sort: true,
 		valueAttr: "id",
 		labelAttr: "text"
 	});
-
+	const label = document.createElement("label");
+	label.textContent = game.i18n.localize("IRONSWORN_IMPACTS.Trigger");
 	const wrapper = document.createElement("div");
 	wrapper.classList.add("form-group");
-	wrapper.innerHTML = `<label>${game.i18n.localize("CLT.Trigger")}</label>`;
-	wrapper.appendChild(select);
-	typeSelectDiv?.after(wrapper);
+	wrapper.append(label, select);
+	typeGroup.after(wrapper);
 });
 
-/* ------------------- Chat ------------------- */
-
-Hooks.on("renderChatLog", (app, html, data) => {
-	EnhancedConditions.updateConditionTimestamps();
-});
-
-Hooks.on("renderChatMessageHTML", (app, html, data) => {
-	if (data.message.content && !data.message.content.match("enhanced-conditions")) {
-		return;
-	}
-
-	const speaker = data.message.speaker;
-
-	if (!speaker) return;
-
-	const htmlEl = html instanceof HTMLElement ? html : html[0];
-	const removeConditionAnchor = htmlEl.querySelector("a[name='remove-row']");
-	const undoRemoveAnchor = htmlEl.querySelector("a[name='undo-remove']");
-
-	/**
-	 * @todo #284 move to chatlog listener instead
-	 */
-	removeConditionAnchor?.addEventListener("click", (event) => {
-		const conditionListItem = event.target.closest("li");
-		const conditionName = conditionListItem.dataset.conditionName;
-		const messageListItem = conditionListItem?.parentElement?.closest("li");
-		const messageId = messageListItem?.dataset?.messageId;
-		const message = messageId ? game.messages.get(messageId) : null;
-
-		if (!message) return;
-
-		const token = canvas.tokens.get(speaker.token);
-		const actor = game.actors.get(speaker.actor);
-		const entity = token ?? actor;
-
-		if (!entity) return;
-
-		EnhancedConditions.removeCondition(conditionName, entity, { warn: false });
-	});
-
-	undoRemoveAnchor?.addEventListener("click", (event) => {
-		const conditionListItem = event.target.closest("li");
-		const conditionName = conditionListItem.dataset.conditionName;
-		const messageListItem = conditionListItem?.parentElement?.closest("li");
-		const messageId = messageListItem?.dataset?.messageId;
-		const message = messageId ? game.messages.get(messageId) : null;
-
-		if (!message) return;
-
-		const speaker = message?.speaker;
-
-		if (!speaker) return;
-
-		const token = canvas.tokens.get(speaker.token);
-		const actor = game.actors.get(speaker.actor);
-		const entity = token ?? actor;
-
-		if (!entity) return;
-
-		EnhancedConditions.addCondition(conditionName, entity);
-	});
-});
-
-Hooks.on("renderDialog", (app, html, data) => {
-	switch (app.title) {
-		case game.i18n.localize("CLT.ENHANCED_CONDITIONS.ConditionLab.SortDirectionSave.Title"):
-			ConditionLab._onRenderSaveDialog(app, html, data);
-			break;
-
-		case game.i18n.localize("CLT.ENHANCED_CONDITIONS.Lab.RestoreDefaultsTitle"):
-			ConditionLab._onRenderRestoreDefaultsDialog(app, html, data);
-			break;
-
-		default:
-			break;
+Hooks.on("renderCombatTracker", (app, html) => {
+	for (const element of html.querySelectorAll("img.token-effect")) {
+		const src = element.getAttribute("src");
+		const conditions = EnhancedConditions.getConditionsByIcon(src);
+		const statusEffect = CONFIG.statusEffects.find((e) => e.img === src);
+		if (conditions.length) element.dataset.tooltip = conditions[0];
+		else if (statusEffect?.name) element.dataset.tooltip = game.i18n.localize(statusEffect.name);
 	}
 });
-
-/* -------------- Combat Tracker -------------- */
-
-Hooks.on("renderCombatTracker", (app, html, data) => {
-	const htmlEl = html instanceof HTMLElement ? html : html[0];
-	htmlEl.querySelectorAll("img[class='token-effect']").forEach((element) => {
-		const url = new URL(element.src);
-		const path = url?.pathname?.substring(1);
-		const conditions = EnhancedConditions.getConditionsByIcon(path);
-		const statusEffect = CONFIG.statusEffects.find((e) => e.img === path);
-
-		if (conditions?.length) {
-			element.title = conditions[0];
-		} else if (statusEffect?.name) {
-			element.title = game.i18n.localize(statusEffect.name);
-		}
-	});
-});
-

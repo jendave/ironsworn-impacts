@@ -1,7 +1,7 @@
 {
 	"id": "ironsworn-impacts",
 	"title": "Ironsworn Impacts",
-	"description": "Adds Ironsworn and Starforged Impacts and Combat Positionsto tokens",
+	"description": "Adds Ironsworn and Starforged Impacts and Combat Positions to tokens",
 	"authors": [
 		{
 			"name": "David Y. Hudson",
@@ -56,13 +56,20 @@
 			  "manifest": "https://github.com/ben/foundry-ironsworn/releases/latest/download/system.json",
 			  "compatibility": {
 				"minimum": "1.27.0",
-				"verified": "1.27"
+				"verified": "1.28"
 			  }
 			}
 		  ],
 		"requires": [
 			{
 			  "id": "lib-wrapper",
+			  "type": "module",
+			  "compatibility": {}
+			}
+		  ],
+		  "conflicts": [
+			{
+			  "id": "condition-lab-triggler",
 			  "type": "module",
 			  "compatibility": {}
 			}

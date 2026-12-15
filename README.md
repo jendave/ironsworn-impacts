@@ -24,6 +24,49 @@
 * Create your own impacts and link them to Journal entries with further info.
 * The `Ironsworn Impacts` module is compatible with [Token Action HUD Ironsworn](https://foundryvtt.com/packages/token-action-hud-ironsworn). Impacts and combat positions will be displayed in the HUD itself.
 
+## Usage
+
+* **Mark an impact or set a combat position on the character sheet.** A trigger adds the matching status icon to the character's tokens. Clearing it removes the icon.
+* **Toggle an impact from the token's Status Effects palette.** The impact is marked or cleared on the character sheet too. Players can do this for their own characters; a GM must be logged in.
+* **Run the compendium macros** (`Ironsworn Impacts Macros`) from the hotbar to apply or remove an impact or combat position on the selected tokens.
+* The `Ironsworn Impacts Entries` compendium describes each impact. Each status icon links to its entry in the Condition Lab.
+
+### Condition Lab and Triggers (GM)
+
+* Open the **Condition Lab** with the `Ironsworn Impacts` button in `Configure Settings` → `Ironsworn Impacts`, or with a keybinding (`Configure Controls`). Change icons, names, journal references, effects, options and macros, or add your own impacts.
+  * The **System - Default** map always follows the module's defaults, so it picks up updates in new versions. Changing a condition switches the map to **System - Custom**, which is kept as you saved it.
+  * `Restore Defaults` goes back to the module's map.
+* Open the **Impact Triggers** editor with the `Impact Triggers` button on the same settings page, or with a keybinding, to change when impacts are applied. Simple triggers watch an actor field, for example `debility.wounded = true`. Advanced triggers take any actor property path.
+* Both the Condition Lab and the triggers can be exported to and imported from JSON.
+
+### Settings
+
+| Setting | What it does |
+| --- | --- |
+| Remove Default Status Effects | Shows only impacts and combat positions in the Status Effects palette. Foundry's "Defeated" status is always kept, for the combat tracker. |
+| Token Effect Icon Size | The size of status icons on tokens (per user). Hidden when another module that resizes token effects is active. |
+
+### Macro API
+
+`game.ironswornImpacts` (also available as `game.clt`, for macros written for Condition Lab & Triggler):
+
+```js
+game.ironswornImpacts.addCondition("Wounded", game.actors.getName("Kira"));
+game.ironswornImpacts.removeCondition("Wounded");          // the selected tokens
+game.ironswornImpacts.hasCondition(["Shaken", "Wounded"]);
+game.ironswornImpacts.getConditions();
+```
+
+## Compatibility
+
+| Requirement | Version |
+| --- | --- |
+| Foundry VTT | 13 – 14 |
+| [Ironsworn & Starforged Game System](https://foundryvtt.com/packages/foundry-ironsworn) | 1.27 and higher (verified with 1.28) |
+| [libWrapper](https://foundryvtt.com/packages/lib-wrapper) | Required |
+
+`Ironsworn Impacts` replaces [Condition Lab & Triggler](https://foundryvtt.com/packages/condition-lab-triggler) for Ironsworn games. The two modules can't be enabled together.
+
 ### Dependencies
 
 * [libWrapper](https://foundryvtt.com/packages/lib-wrapper).
@@ -32,7 +75,7 @@
 
 For questions, feature requests or bug reports, please open an [issue](https://github.com/jendave/ironsworn-impacts/issues).
 
-[Pull requests](https://github.com/jendave/ironsworn-impacts/pulls) are welcome. Please include a reason for the request or create an issue before starting one.
+[Pull requests](https://github.com/jendave/ironsworn-impacts/pulls) are welcome. Please include a reason for the request or create an issue before starting one. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup.
 
 ## Contact
 
@@ -46,7 +89,7 @@ For questions, feature requests or bug reports, please open an [issue](https://g
 
 Module by David Hudson and licensed for use under the [GNU GPL license v3](https://opensource.org/license/gpl-3-0).
 
-This project is a fork of [Condition Lab & Triggler](https://github.com/mclemente/fvtt-condition-lab-triggler) and [Combat Utility Belt](https://github.com/death-save/combat-utility-belt).
+This project is a fork of [Condition Lab & Triggler](https://foundryvtt.com/packages/condition-lab-triggler) and [Combat Utility Belt](https://foundryvtt.com/packages/combat-utility-belt).
 
 ## Resources
 

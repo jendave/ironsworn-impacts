@@ -28,7 +28,7 @@
                                     </div>
                                     {{/each}}
                                 {{else}}
-                                <div>{{localize "CLT.ENHANCED_CONDITIONS.ConditionLab.NoReference"}}</div>
+                                <div>{{localize "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.ConditionLab.NoReference"}}</div>
                                 {{/if}}
                             </div>
                         </div>
@@ -39,7 +39,7 @@
                 <div class="flexrow related-buttons">
                     <button type="button" name="option-config" class="option-config" data-tooltip="Options" data-tooltip-direction="UP"><i class="fas fa-cog"></i></button>
                     <button type="button" class="active-effect-config"
-                        data-tooltip="{{#if condition.isNew}}{{localize "CLT.ENHANCED_CONDITIONS.Lab.ActiveEffects.TitleDisabledNew"}}{{else if isDefault}}{{localize "CLT.ENHANCED_CONDITIONS.Lab.ActiveEffects.TitleDisabledDefault"}}{{else}}Effect Configuration{{/if}}"
+                        data-tooltip="{{#if condition.isNew}}{{localize "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.ActiveEffects.TitleDisabledNew"}}{{else if isDefault}}{{localize "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.ActiveEffects.TitleDisabledDefault"}}{{else}}Effect Configuration{{/if}}"
                         {{disabled (or condition.isNew isDefault)}} data-tooltip-direction="UP">
                         <i class="fas fa-hand-sparkles"></i>
                     </button>

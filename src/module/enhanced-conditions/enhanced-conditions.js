@@ -1,312 +1,160 @@
+import {
+	conditionNamesByImg,
+	mergeStatusEffects,
+	prepareMap,
+	toStatusEffects
+} from "../lib/conditions.js";
 import { Sidekick } from "../sidekick.js";
 
+const MODULE_ID = "ironsworn-impacts";
+const DEFAULT_MAP_PATH = "modules/ironsworn-impacts/config/foundry-ironsworn-impacts.json";
+
 /**
- * Builds a mapping between status icons and journal entries that represent conditions
+ * Get the actor for an Actor, Token or TokenDocument
+ * @param {Actor|Token|TokenDocument} entity The entity
+ * @returns {Actor|null}
+ */
+function toActor(entity) {
+	if (entity instanceof Actor) return entity;
+	if (entity instanceof foundry.canvas.placeables.Token || entity instanceof TokenDocument) return entity.actor;
+	return null;
+}
+
+/**
+ * The entities to act on: the given ones, else the controlled tokens, else the user's character
+ * @param {*} entities The entities passed to an API call
+ * @returns {Array}
+ */
+function resolveEntities(entities) {
+	if (!entities) {
+		if (canvas?.tokens?.controlled.length) entities = canvas.tokens.controlled;
+		else if (game.user.character) entities = game.user.character;
+	}
+	if (!entities) return [];
+	return Array.isArray(entities) ? entities : [entities];
+}
+
+/**
+ * Show an error notification (when warn is set) and log it
+ * @param {boolean} warn    Whether to show a notification
+ * @param {string} key      The translation key
+ * @param {string} [detail] Extra text appended to the message
+ */
+function report(warn, key, detail = "") {
+	const message = `${game.i18n.localize(key)}${detail ? ` ${detail}` : ""}`;
+	if (warn) ui.notifications.error(message);
+	console.log(`Ironsworn Impacts | ${message}`);
+}
+
+/**
+ * Maps conditions (impacts and combat positions) to status effects, and applies them to actors
  */
 export class EnhancedConditions {
-	conditions = null;
-
-	conditionMapType = "default";
-
-	get enhancedConditions() {
-		return this;
-	}
-
 	/* -------------------------------------------- */
 	/*                    Workers                   */
 	/* -------------------------------------------- */
 
 	/**
-	 * Process the addition/removal of an Active Effect
-	 * @param {ActiveEffect} effect  the effect
-	 * @param {string} type  the type of change to process. "create" or "delete"
+	 * Run a condition's options and macros after its effect is created or deleted
+	 * Called on one client only: the active GM's.
+	 * @param {ActiveEffect} effect The effect
+	 * @param {string} type         "create" or "delete"
 	 */
 	static async _processActiveEffectChange(effect, type = "create") {
 		if (!(effect instanceof ActiveEffect)) return;
+		const conditionId = effect.getFlag(MODULE_ID, "conditionId");
+		if (!conditionId) return;
 
-		const conditionId = effect.getFlag("ironsworn-impacts", "conditionId");
-		const isDefault = !conditionId;
-		const effectIds = conditionId ? [conditionId] : Array.from(effect.statuses);
+		const condition = EnhancedConditions.getConditionsMap().find((c) => c.id === conditionId);
+		const actor = effect.parent instanceof Actor ? effect.parent : null;
+		if (!condition || !actor) return;
 
-		const conditions = effectIds.map((effectId) => ({
-			...EnhancedConditions.lookupEntryMapping(effectId),
-			effectId
-		}));
-
-		const actor = effect.parent;
-
-		if (isDefault) return;
-		// If not default we only have one condition.
-		const condition = conditions[0];
-		let macros = [];
-
-		switch (type) {
-			case "create":
-				macros = condition.macros?.filter((m) => m.type === "apply");
-				if (condition.options?.removeOthers) EnhancedConditions._removeOtherConditions(actor, condition.id);
-				if (condition.options?.markDefeated) EnhancedConditions._toggleDefeated(actor, { markDefeated: true });
-
-				break;
-
-			case "delete":
-				macros = condition.macros?.filter((m) => m.type === "remove");
-				if (condition.options?.markDefeated) EnhancedConditions._toggleDefeated(actor, { markDefeated: false });
-				break;
-
-			default:
-				break;
+		let macroType = null;
+		if (type === "create") {
+			macroType = "apply";
+			if (condition.options?.removeOthers) {
+				await EnhancedConditions._removeOtherConditions(actor, condition.id);
+			}
+			if (condition.options?.markDefeated) {
+				await EnhancedConditions._toggleDefeated(actor, { markDefeated: true });
+			}
+		} else if (type === "delete") {
+			macroType = "remove";
+			if (condition.options?.markDefeated) {
+				await EnhancedConditions._toggleDefeated(actor, { markDefeated: false });
+			}
 		}
 
-		const macroIds = macros?.length ? macros.filter((m) => m.id).map((m) => m.id) : null;
-
-		if (macroIds?.length) await EnhancedConditions._processMacros(macroIds, actor);
+		const macroIds = (condition.macros ?? []).filter((m) => m.type === macroType && m.id).map((m) => m.id);
+		if (macroIds.length) await EnhancedConditions._processMacros(macroIds, actor);
 	}
 
 	/**
-	 * Checks statusEffect icons against map and returns matching condition mappings
-	 * @param {string[] | string} effectIds  A list of effectIds, or a single effectId to check
-	 * @returns {string[] | string | undefined}
+	 * Find the conditions with the given ids
+	 * @param {string[]|string} effectIds One or more condition ids
+	 * @returns {object[]|object|undefined} One condition, a list, or undefined when none match
 	 */
 	static lookupEntryMapping(effectIds) {
-		if (!(effectIds instanceof Array)) {
-			effectIds = [effectIds];
-		}
-
-		const conditionEntries = EnhancedConditions.getConditionsMap().filter((row) =>
-			effectIds.includes(row.id ?? Sidekick.generateUniqueSlugId(row.name))
-		);
-
-		if (conditionEntries.length === 0) return;
-
-		return conditionEntries.length > 1 ? conditionEntries : conditionEntries.shift();
+		const ids = Array.isArray(effectIds) ? effectIds : [effectIds];
+		const entries = EnhancedConditions.getConditionsMap().filter((row) => ids.includes(row.id));
+		if (!entries.length) return undefined;
+		return entries.length > 1 ? entries : entries[0];
 	}
 
 	/**
-	 * Output one or more condition entries to chat
-	 * @param {Actor|Token} entity
-	 * @param {Array<Condition>} entries
+	 * Mark the combatants of an actor's tokens as defeated (or not)
+	 * @param {Actor|Token|Array} entities The entities
 	 * @param {object} options
-	 * @param {string} options.type	"added", "removed", or "active"
-	 * @todo refactor to use actor or token
+	 * @param {boolean} [options.markDefeated] The defeated state to set
 	 */
-	static async outputChatMessage(entity, entries, options = { type: "active" }) {
-		const isActorEntity = entity instanceof Actor;
-		// Turn a single condition mapping entry into an array
-		entries = entries instanceof Array ? entries : [entries];
+	static async _toggleDefeated(entities, { markDefeated = true } = {}) {
+		const combat = game.combat;
+		if (!combat) return;
 
-		if (!entity || !entries.length) return;
-
-		const type = {};
-
-		switch (options.type) {
-			case "added":
-				type.added = true;
-				type.title = game.i18n.localize("CLT.ENHANCED_CONDITIONS.ChatCard.Title.Added");
-				break;
-
-			case "removed":
-				type.removed = true;
-				type.title = game.i18n.localize("CLT.ENHANCED_CONDITIONS.ChatCard.Title.Removed");
-				break;
-
-			case "active":
-			default:
-				type.active = true;
-				type.title = game.i18n.localize("CLT.ENHANCED_CONDITIONS.ChatCard.Title.Active");
-				break;
-		}
-
-		const chatUser = game.userId;
-		// const token = token || this.currentToken;
-		const chatType = CONST.CHAT_MESSAGE_STYLES.OTHER;
-		const speaker = isActorEntity
-			? ChatMessage.getSpeaker({ actor: entity })
-			: ChatMessage.getSpeaker({ token: entity });
-		const timestamp = type.active ? null : Date.now();
-
-		// iterate over the entries and mark any with references and flags for use in the template
-		const conditions = entries.map(({ reference, referenceId: rId, ...e }) => {
-			let referenceId = rId;
-			if (!rId && reference) {
-				const uuids = reference.split(" ").filter(Boolean);
-				referenceId = uuids.map((uuid) => `@UUID[${uuid}]{${e.name}}`).join(", ");
-			} else if (referenceId && !referenceId.match(/\{.+\}/)) {
-				referenceId = `${referenceId}{${e.name}}`;
-			}
-			const isDefault = !e.options;
-			return ({
-				...e,
-				referenceId,
-				hasReference: !!referenceId,
-				hasButtons: !isDefault
-					&& game.user.isGM
-			});
+		const tokens = resolveEntities(entities).flatMap((e) => {
+			if (e instanceof foundry.canvas.placeables.Token || e instanceof TokenDocument) return [e];
+			if (e instanceof Actor) return e.getActiveTokens();
+			return [];
 		});
 
-		// if the last message Enhanced conditions, append instead of making a new one
-		const lastMessage = game.messages.contents[game.messages.contents.length - 1];
-		const lastMessageSpeaker = lastMessage?.speaker;
-		const sameSpeaker = isActorEntity
-			? lastMessageSpeaker?.actor === speaker.actor
-			: lastMessageSpeaker?.token === speaker.token;
-
-		// hard code the recent timestamp to 30s for now
-		const recentTimestamp = Date.now() <= (lastMessage?.timestamp ?? 0) + 30000;
-		const enhancedConditionsDiv = lastMessage?.content.match("enhanced-conditions");
-
-		if (!type.active && enhancedConditionsDiv && sameSpeaker && recentTimestamp) {
-			let newContent = "";
-			for (const condition of conditions) {
-				condition.name = game.i18n.localize(condition.name);
-				const newRow = await foundry.applications.handlebars.renderTemplate(
-					"modules/ironsworn-impacts/templates/partials/chat-card-condition-list.hbs",
-					{ condition, type, timestamp }
-				);
-				newContent += newRow;
-			}
-			const existingContent = lastMessage.content;
-			const ulEnd = existingContent?.indexOf("</ul>");
-			if (!ulEnd) return;
-			const content = existingContent.slice(0, ulEnd) + newContent + existingContent.slice(ulEnd);
-			await lastMessage.update({ content });
-			EnhancedConditions.updateConditionTimestamps();
-			ui.chat.scrollBottom();
-		} else {
-			const chatCardHeading = game.i18n.localize(
-				type.active ? "CLT.ENHANCED_CONDITIONS.ChatCard.HeadingActive" : "CLT.ENHANCED_CONDITIONS.ChatCard.Heading"
-			);
-
-			const templateData = {
-				chatCardHeading,
-				type,
-				timestamp,
-				entityId: entity.id,
-				alias: speaker.alias,
-				conditions,
-				isOwner: entity.isOwner || game.user.isGM
-			};
-
-			const content = await foundry.applications.handlebars.renderTemplate(
-				"modules/ironsworn-impacts/templates/chat-conditions.hbs",
-				templateData
-			);
-
-			await ChatMessage.create({
-				speaker,
-				content,
-				type: chatType,
-				user: chatUser
-			});
-		}
-	}
-
-	/**
-	 * Marks a Combatants for a particular entity as defeated
-	 * @param {Actor | Token} entities  the entity to mark defeated
-	 * @param {object} options
-	 * @param {boolean} options.markDefeated  an optional state flag (default=true)
-	 */
-	static _toggleDefeated(entities, { markDefeated = true } = {}) {
-		const combat = game.combat;
-
-		if (!entities) {
-			// First check for any controlled tokens
-			if (canvas?.tokens?.controlled.length) entities = canvas.tokens.controlled;
-			else if (game.user.character) entities = game.user.character;
-		}
-
-		if (!entities) {
-			return;
-		}
-
-		entities = entities instanceof Array ? entities : [entities];
-
-		const tokens = entities.flatMap((e) =>
-			e instanceof Token || e instanceof TokenDocument ? e : e instanceof Actor ? e.getActiveTokens() : null
-		);
-
 		const updates = [];
-
-		// loop through tokens, and if there's matching combatants, add them to the update
 		for (const token of tokens) {
-			const combatants = combat
-				? combat.combatants?.contents?.filter((c) => c.tokenId === token.id && c.defeated !== markDefeated)
-				: [];
-
-			if (!combatants.length) return;
-
-			const update = combatants.map((c) => {
-				return {
-					_id: c.id,
-					defeated: markDefeated
-				};
-			});
-
-			updates.push(update);
+			for (const combatant of combat.combatants.contents) {
+				if (combatant.tokenId === token.id && combatant.defeated !== markDefeated) {
+					updates.push({ _id: combatant.id, defeated: markDefeated });
+				}
+			}
 		}
-
-		if (!updates.length) return;
-
-		// update all combatants at once
-		combat.updateEmbeddedDocuments("Combatant", updates.length > 1 ? updates : updates.shift());
+		if (updates.length) await combat.updateEmbeddedDocuments("Combatant", updates);
 	}
 
 	/**
-	 * For a given entity, removes conditions other than the one supplied
-	 * @param {*} entity
-	 * @param {*} conditionId
+	 * Remove an actor's conditions other than the given one
+	 * @param {Actor} entity       The actor
+	 * @param {string} conditionId The condition to keep
 	 */
 	static async _removeOtherConditions(entity, conditionId) {
-		const entityConditions = EnhancedConditions.getConditions(entity, { warn: false });
-		let conditions = entityConditions ? entityConditions.conditions : [];
-		conditions = conditions instanceof Array ? conditions : [conditions];
-
-		if (!conditions.length) return;
-
-		const removeConditions = conditions.filter((c) => c.id !== conditionId);
-
-		if (!removeConditions.length) return;
-
-		for (const c of removeConditions) await EnhancedConditions.removeCondition(c.name, entity, { warn: true });
+		const result = EnhancedConditions.getConditions(entity, { warn: false });
+		const conditions = [result?.conditions ?? []].flat().filter(Boolean);
+		const names = conditions.filter((c) => c.id !== conditionId).map((c) => c.name);
+		if (names.length) await EnhancedConditions.removeCondition(names, entity, { warn: false });
 	}
 
 	/**
-	 * Process macros based on given Ids
-	 * @param {*} macroIds
-	 * @param {*} entity
+	 * Run macros for an actor
+	 * The actor is passed as `actor` and as `scope.impactActor`, so the bundled macros know which actor changed.
+	 * @param {string[]} macroIds World macro ids or compendium UUIDs
+	 * @param {Actor} [actor]     The actor
 	 */
-	static async _processMacros(macroIds, entity = null) {
-		const scope = {};
-		if (entity instanceof foundry.canvas.placeables.Token || entity instanceof TokenDocument) {
-			scope.token = entity;
-		} else if (entity instanceof Actor) {
-			scope.actor = entity;
-		}
-
+	static async _processMacros(macroIds, actor = null) {
+		const scope = actor ? { actor, impactActor: actor } : {};
 		for (const macroId of macroIds) {
-			const macro = macroId.startsWith("Compendium.")
-				? await fromUuid(macroId)
-				: game.macros.get(macroId);
-			if (!macro) continue;
-
+			const macro = macroId.startsWith("Compendium.") ? await fromUuid(macroId) : game.macros.get(macroId);
+			if (!macro) {
+				console.warn(`Ironsworn Impacts | Macro ${macroId} not found`);
+				continue;
+			}
 			await macro.execute(scope);
-		}
-	}
-
-	/**
-	 * Update condition added/removed timestamps
-	 */
-	static updateConditionTimestamps() {
-		const conditionRows = document.querySelectorAll("ol#chat-log ul.condition-list li");
-		for (const li of conditionRows) {
-			const timestamp =
-				typeof li.dataset.timestamp === "string" ? parseInt(li.dataset.timestamp) : li.dataset.timestamp;
-			const iconSpanWrapper = li.querySelector("span.add-remove-icon");
-
-			if (!timestamp || !iconSpanWrapper) continue;
-
-			const type = li.dataset.changeType;
-			iconSpanWrapper.title = `${type} ${foundry.utils.timeSince(timestamp)}`;
 		}
 	}
 
@@ -315,261 +163,123 @@ export class EnhancedConditions {
 	/* -------------------------------------------- */
 
 	/**
-	 * Returns the default maps supplied with the module
-	 * @todo: map to entryId and then rebuild on import
-	 * @returns {Promise<object[]>}
+	 * Load the module's default condition map file
+	 * @returns {Promise<object|null>} The parsed file ({ system, version, map }), or null
 	 */
-	static async _loadDefaultMaps() {
-		const path = "modules/ironsworn-impacts/config";
-		const jsons = await Sidekick.fetchJsons("data", path);
-
-		const defaultMaps = jsons
-			.filter((j) => !j.system.includes("example") && j.map?.length)
-			.reduce((obj, current) => {
-				obj[current.system] = current.map;
-				return obj;
-			}, {});
-
-		return defaultMaps;
+	static async _loadDefaultMapFile() {
+		return Sidekick.fetchJson(DEFAULT_MAP_PATH);
 	}
 
 	/**
-	 * Parse the provided Condition Map and prepare it for storage, validating and correcting bad or missing data where possible
-	 * @param {*} conditionMap
+	 * The default condition maps, keyed by system id
+	 * @returns {Promise<object>}
+	 */
+	static async _loadDefaultMaps() {
+		const json = await EnhancedConditions._loadDefaultMapFile();
+		return json?.map?.length ? { [json.system]: prepareMap(json.map) } : {};
+	}
+
+	/**
+	 * Validate a condition map
+	 * @param {object[]} conditionMap The map
 	 * @returns {object[]}
 	 */
 	static _prepareMap(conditionMap) {
-		const preparedMap = [];
-
-		if (!conditionMap || !conditionMap?.length) {
-			return preparedMap;
-		}
-
-		conditionMap = conditionMap.filter((c) => c.name && c.id);
-
-		// Iterate through the map validating/preparing the data
-		for (const condition of conditionMap) {
-			condition.options = condition.options || {};
-			preparedMap.push(condition);
-		}
-
-		return preparedMap;
+		return prepareMap(conditionMap);
 	}
 
 	/**
-	 * Creates journal entries for any conditions that don't have one
-	 * @param {string} condition the condition being evaluated
-	 * @returns {*}
+	 * The active conditions, plus the core status effects when they are kept
+	 * @returns {object[]}
 	 */
-	static async _createJournalEntry(condition) {
-		return await JournalEntry.create(
-			{
-				name: condition,
-				permission: {
-					default: CONST.DOCUMENT_PERMISSION_LEVELS.LIMITED
-				}
-			},
-			{
-				displaySheet: false
-			}
-		);
-	}
-
 	static getConditionsMap() {
-		let conditions = game.settings.get("ironsworn-impacts", "activeConditionMap");
-		if (!game.settings.get("ironsworn-impacts", "removeDefaultEffects")) {
-			conditions = conditions.concat(game.clt.CoreStatusEffects);
-		}
-		return conditions;
+		const conditions = game.settings.get(MODULE_ID, "activeConditionMap") ?? [];
+		if (game.settings.get(MODULE_ID, "removeDefaultEffects")) return conditions;
+		return conditions.concat(game.ironswornImpacts?.CoreStatusEffects ?? []);
 	}
 
 	/**
-	 * Gets one or more conditions from the map by their name
-	 * @param {string} conditionName  the condition to get
-	 * @returns {string[] | string | undefined}
+	 * Find conditions by name
+	 * @param {string[]|string} conditionName One or more names
+	 * @returns {object[]|object|undefined}
 	 */
 	static _lookupConditionByName(conditionName) {
-		if (!conditionName) return;
-
-		conditionName = conditionName instanceof Array ? conditionName : [conditionName];
-
-		const conditions = EnhancedConditions.getConditionsMap().filter((c) => conditionName.includes(c.name)) ?? [];
-		if (!conditions.length) return;
-
-		return conditions.length > 1 ? conditions : conditions.shift();
+		if (!conditionName) return undefined;
+		const names = Array.isArray(conditionName) ? conditionName : [conditionName];
+		const conditions = EnhancedConditions.getConditionsMap().filter((c) => names.includes(c.name));
+		if (!conditions.length) return undefined;
+		return conditions.length > 1 ? conditions : conditions[0];
 	}
 
 	/**
-	 * Updates the CONFIG.statusEffect effects with Condition Map ones
-	 * @param {*} conditionMap
+	 * Replace CONFIG.statusEffects with the conditions (and the core effects that are kept)
+	 * Mutates the existing list in place, the way Foundry v14's own (deprecated) CONFIG.statusEffects setter does.
+	 * @param {object[]} [conditionMap] The map, or the stored active map
 	 */
 	static _updateStatusEffects(conditionMap) {
-		const removeDefaultEffects = game.settings.get("ironsworn-impacts", "removeDefaultEffects");
-		const activeConditionMap = conditionMap || game.settings.get("ironsworn-impacts", "activeConditionMap");
-
-		if (!removeDefaultEffects && !activeConditionMap) {
-			return;
-		}
-
-		const activeConditionEffects = EnhancedConditions._prepareStatusEffects(activeConditionMap);
-
-		if (removeDefaultEffects) {
-			// Deduplicate by ID (v14 Proxy requires unique IDs in ownKeys)
-			const seen = new Set();
-			const deduped = activeConditionEffects.filter(e => e.id && !seen.has(e.id) && seen.add(e.id));
-			CONFIG.statusEffects = deduped;
-		} else if (activeConditionMap instanceof Array) {
-			const coreEffects = CONFIG.defaultStatusEffects || game.clt.CoreStatusEffects;
-
-			// Ironsworn conditions take precedence over core effects with the same ID.
-			// Deduplication is required because v14's statusEffects Proxy throws if ownKeys returns duplicate IDs.
-			const activeIds = new Set(activeConditionEffects.map(e => e.id).filter(Boolean));
-			const filteredCore = coreEffects.filter(e => e.id && !activeIds.has(e.id));
-			CONFIG.statusEffects = filteredCore.concat(activeConditionEffects);
-		}
+		const map = conditionMap ?? game.settings.get(MODULE_ID, "activeConditionMap") ?? [];
+		const effects = mergeStatusEffects(
+			game.ironswornImpacts?.CoreStatusEffects ?? [],
+			EnhancedConditions._prepareStatusEffects(map),
+			{ removeDefaults: game.settings.get(MODULE_ID, "removeDefaultEffects") }
+		);
+		CONFIG.statusEffects.length = 0;
+		for (const effect of effects) CONFIG.statusEffects.push(effect);
 	}
 
 	/**
-	 * Converts the given Condition Map (one or more Conditions) into a Status Effects array or object
-	 * @param {object[] | object} conditionMap
-	 * @returns {object[]} statusEffects
+	 * Convert conditions into status effect definitions
+	 * @param {object[]|object} conditionMap One condition or a list
+	 * @returns {object[]}
 	 */
 	static _prepareStatusEffects(conditionMap) {
-		conditionMap = conditionMap instanceof Array ? conditionMap : [conditionMap];
-		if (!conditionMap.length) return [];
-
-		const existingIds = conditionMap.filter((c) => c.id).map((c) => c.id);
-
-		const statusEffects = conditionMap.map((c, index) => {
-			const id = c.id || Sidekick.createId(existingIds);
-			const { activeEffect, duration, img, name, options } = c;
-
-			return {
-				id,
-				statuses: [id],
-				name,
-				img,
-				order: index,
-				changes: activeEffect?.changes || [],
-				description: activeEffect?.description || "",
-				duration: duration || activeEffect?.duration || {},
-				flags: {
-					...activeEffect?.flags,
-					core: {
-						overlay: options?.overlay ?? false
-					},
-					"ironsworn-impacts": {
-						conditionId: id
-					}
-				},
-				get icon() {
-					return this.img;
-				},
-				get label() {
-					return this.name;
-				},
-				set label(value) {
-					this.name = value;
-				}
-			};
-		});
-
-		return statusEffects;
+		return toStatusEffects(conditionMap, { systemChanges: (game.release?.generation ?? 13) >= 14 });
 	}
 
 	/**
-	 * Prepares one or more ActiveEffects from Conditions for placement on an actor
-	 * @param {object[] | object} effects  a single ActiveEffect data object or an array of ActiveEffect data objects
+	 * Prepare status effect data for creation on an actor
+	 * @param {object[]} effects The effect data
 	 * @returns {object[]}
 	 */
 	static _prepareActiveEffects(effects) {
-		effects = effects instanceof Array ? effects : [effects];
-		if (!effects) return [];
-
-		for (const effect of effects) {
-			const overlay = foundry.utils.getProperty(effect, "flags.ironsworn-impacts.core.overlay");
-			// If the parent Condition for the ActiveEffect defines it as an overlay, mark the ActiveEffect as an overlay
-			if (overlay) {
-				effect.flags.core.overlay = overlay;
-			}
-			// v14+: effects default to CONDITIONAL (only shown when temporary); force ALWAYS so icons appear on tokens
-			if (CONST.ACTIVE_EFFECT_SHOW_ICON !== undefined) {
-				effect.showIcon = CONST.ACTIVE_EFFECT_SHOW_ICON.ALWAYS;
-			}
-		}
-
-		return effects;
+		return effects.map((effect) => {
+			const prepared = foundry.utils.deepClone(effect);
+			// v14: effects default to CONDITIONAL (shown only while temporary); show condition icons always.
+			if (CONST.ACTIVE_EFFECT_SHOW_ICON !== undefined) prepared.showIcon = CONST.ACTIVE_EFFECT_SHOW_ICON.ALWAYS;
+			return prepared;
+		});
 	}
 
 	/**
-	 * Retrieves a condition name by its mapped icon
-	 * @param {*} icon
+	 * Names of the conditions that use an image
+	 * @param {string} icon The image path
 	 * @returns {string[]}
 	 */
 	static getConditionsByIcon(icon) {
-		const conditionMap = game.settings.get("ironsworn-impacts", "activeConditionMap");
-
-		if (!conditionMap || !icon) {
-			return [];
-		}
-
-		if (conditionMap instanceof Array && conditionMap.length) {
-			const filteredIcons = conditionMap.filter((c) => c.icon === icon).map((c) => c.name);
-			if (!filteredIcons.length) {
-				return [];
-			}
-			return filteredIcons;
-		}
-
-		return [];
+		return conditionNamesByImg(game.settings.get(MODULE_ID, "activeConditionMap"), icon);
 	}
 
 	/**
-	 * Parses a condition map JSON and returns a map
-	 * @param {*} json
+	 * Parse an imported condition map file
+	 * @param {object} json The parsed file ({ system, map })
 	 * @returns {object[]}
 	 */
 	static mapFromJson(json) {
-		if (json.system !== game.system.id) {
-			ui.notifications.warn(game.i18n.localize("CLT.ENHANCED_CONDITIONS.MapMismatch"));
+		if (json?.system !== game.system.id) {
+			ui.notifications.warn(game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.MapMismatch"));
 		}
-
-		const map = json.map ? EnhancedConditions._prepareMap(json.map) : [];
-
-		return map;
+		return prepareMap(json?.map);
 	}
 
 	/**
-	 * Returns the default condition map for a given system
-	 * @param {object} defaultMaps
-	 * @returns {object}}
-	 */
-	static getDefaultMap(defaultMaps = null) {
-		const system = game.system.id;
-		defaultMaps =
-			defaultMaps instanceof Object
-				? defaultMaps
-				: game.settings.get("ironsworn-impacts", "defaultConditionMaps");
-		let defaultMap = defaultMaps[system] || [];
-
-		if (!defaultMap.length) {
-			defaultMap = EnhancedConditions.buildDefaultMap();
-		}
-
-		return defaultMap;
-	}
-
-	/**
-	 * Builds a default map for a given system
-	 * @todo #281 update for active effects
+	 * The default condition map for the current system
+	 * @param {object} [defaultMaps] Default maps keyed by system id; the stored ones when omitted
 	 * @returns {object[]}
 	 */
-	static buildDefaultMap() {
-		const coreEffectsSetting = game.clt.CoreStatusEffects;
-		const coreEffects = coreEffectsSetting && coreEffectsSetting.length
-			? coreEffectsSetting
-			: foundry.utils.duplicate(CONFIG.statusEffects);
-		return EnhancedConditions._prepareMap(coreEffects);
+	static getDefaultMap(defaultMaps = null) {
+		const maps = defaultMaps instanceof Object ? defaultMaps : game.settings.get(MODULE_ID, "defaultConditionMaps");
+		const map = maps?.[game.system.id] ?? [];
+		return map.length ? map : prepareMap(foundry.utils.deepClone(game.ironswornImpacts?.CoreStatusEffects ?? []));
 	}
 
 	/* -------------------------------------------- */
@@ -577,559 +287,227 @@ export class EnhancedConditions {
 	/* -------------------------------------------- */
 
 	/**
-	 * Apply the named condition to the provided entities (Actors or Tokens)
-	 * @deprecated
-	 * @param  {...any} params
-	 * @returns {*}
-	 * @see EnhancedConditions#addCondition
+	 * Apply conditions
+	 * @deprecated Use {@link EnhancedConditions.addCondition}
+	 * @param {...any} params See addCondition
+	 * @returns {Promise<void>}
 	 */
 	static async applyCondition(...params) {
-		return await EnhancedConditions.addCondition(...params);
+		return EnhancedConditions.addCondition(...params);
 	}
 
 	/**
-	 * Applies the named condition to the provided entities (Actors or Tokens)
-	 * @param {string[] | string} conditionName  the name of the condition to add
-	 * @param {(Actor[] | Token[] | Actor | Token)} [entities=null] one or more Actors or Tokens to apply the Condition to
-	 * @param {object} options
-	 * @param {boolean} [options.allowDuplicates=false]  if one or more of the Conditions specified is already active on the Entity, this will still add the Condition. Use in conjunction with `replaceExisting` to determine how duplicates are handled
-	 * @param {boolean} [options.replaceExisting=false]  whether or not to replace existing Conditions with any duplicates in the `conditionName` parameter. If `allowDuplicates` is true and `replaceExisting` is false then a duplicate condition is created. Has no effect is `keepDuplicates` is `false`
+	 * Add one or more conditions to Actors or Tokens
+	 * @param {string[]|string} conditionName   The condition name or names
+	 * @param {Actor|Token|Array} [entities] The entities; defaults to the controlled tokens or the user's character
+	 * @param {object} [options]
+	 * @param {boolean} [options.allowDuplicates] Add the condition even when it is already active
+	 * @param {boolean} [options.replaceExisting] With allowDuplicates, replace the existing effect instead
+	 * @param {boolean} [options.warn]            Show notifications for errors
 	 * @example
-	 * // Add the Condition "Blinded" to an Actor named "Bob". Duplicates will not be created.
-	 * game.clt.addCondition("Blinded", game.actors.getName("Bob"));
-	 * @example
-	 * // Add the Condition "Charmed" to the currently controlled Token/s. Duplicates will not be created.
-	 * game.clt.addCondition("Charmed");
-	 * @example
-	 * // Add the Conditions "Blinded" and "Charmed" to the targeted Token/s and create duplicates, replacing any existing Conditions of the same names.
-	 * game.clt.addCondition(["Blinded", "Charmed"], [...game.user.targets], {allowDuplicates: true, replaceExisting: true});
+	 * game.ironswornImpacts.addCondition("Wounded", game.actors.getName("Kira"));
 	 */
-	static async addCondition(
-		conditionName,
-		entities = null,
-		{ allowDuplicates = false, replaceExisting = false } = {}
-	) {
-		if (!entities) {
-			// First check for any controlled tokens
-			if (canvas?.tokens?.controlled.length) entities = canvas.tokens.controlled;
-			else if (game.user.character) entities = game.user.character;
+	static async addCondition(conditionName, entities = null, {
+		allowDuplicates = false,
+		replaceExisting = false,
+		warn = true
+	} = {}) {
+		const targets = resolveEntities(entities);
+		if (!targets.length) return report(warn, "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.ApplyCondition.Failed.NoToken");
+
+		const found = EnhancedConditions._lookupConditionByName(conditionName);
+		if (!found) {
+			return report(warn, "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.ApplyCondition.Failed.NoCondition", conditionName);
 		}
+		const conditions = [found].flat();
+		const effects = EnhancedConditions._prepareActiveEffects(EnhancedConditions.getActiveEffects(conditions));
 
-		if (!entities) {
-			ui.notifications.error(game.i18n.localize("CLT.ENHANCED_CONDITIONS.ApplyCondition.Failed.NoToken"));
-			console.log(
-				`Ironsworn Impacts - Enhanced Conditions | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.ApplyCondition.Failed.NoToken"
-				)}`
-			);
-			return;
-		}
-
-		let conditions = EnhancedConditions._lookupConditionByName(conditionName);
-
-		if (!conditions) {
-			ui.notifications.error(
-				`${game.i18n.localize("CLT.ENHANCED_CONDITIONS.ApplyCondition.Failed.NoCondition")} ${conditionName}`
-			);
-			console.log(
-				`Ironsworn Impacts - Enhanced Conditions | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.ApplyCondition.Failed.NoCondition"
-				)}`,
-				conditionName
-			);
-			return;
-		}
-
-		conditions = conditions instanceof Array ? conditions : [conditions];
-		const conditionNames = conditions.map((c) => c.name);
-
-		let effects = EnhancedConditions.getActiveEffects(conditions);
-
-		if (!effects) {
-			ui.notifications.error(
-				`${game.i18n.localize("CLT.ENHANCED_CONDTIONS.ApplyCondition.Failed.NoEffect")} ${conditions}`
-			);
-			console.log(
-				`Ironsworn Impacts | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDTIONS.ApplyCondition.Failed.NoEffect"
-				)}`,
-				conditions
-			);
-			return;
-		}
-
-		effects = EnhancedConditions._prepareActiveEffects(effects);
-
-		if (entities && !(entities instanceof Array)) {
-			entities = [entities];
-		}
-
-		for (let entity of entities) {
-			const actor =
-				entity instanceof Actor
-					? entity
-					: entity instanceof Token || entity instanceof TokenDocument
-						? entity.actor
-						: null;
-
+		for (const entity of targets) {
+			const actor = toActor(entity);
 			if (!actor) continue;
 
-			const hasDuplicates = EnhancedConditions.hasCondition(conditionNames, actor, { warn: false });
-			const newEffects = [];
-			const updateEffects = [];
-
-			// If there are duplicate Condition effects on the Actor take extra steps
-			if (hasDuplicates) {
-				// @todo #348 determine the best way to raise warnings in this scenario
-				/*
-				if (warn) {
-					ui.notifications.warn(`${entity.name}: ${conditionName} ${game.i18n.localize("CLT.ENHANCED_CONDITIONS.ApplyCondition.Failed.AlreadyActive")}`);
-					console.log(`Ironsworn Impacts - Enhanced Conditions | ${entity.name}: ${conditionName} ${game.i18n.localize("CLT.ENHANCED_CONDITIONS.ApplyCondition.Failed.AlreadyActive")}`);
-				}
-				*/
-
-				// Get the existing conditions on the actor
-				let existingConditionEffects = EnhancedConditions.getConditionEffects(actor, { warn: false });
-				existingConditionEffects =
-					existingConditionEffects instanceof Array ? existingConditionEffects : [existingConditionEffects];
-
-				// Loop through the effects sorting them into either existing or new effects
-				for (const effect of effects) {
-					// Scenario 1: if duplicates are allowed, but existing conditions are not replaced, everything is new
-					if (allowDuplicates && !replaceExisting) {
-						newEffects.push(effect);
-						continue;
-					}
-
-					const conditionId = foundry.utils.getProperty(effect, `flags.ironsworn-impacts.${"conditionId"}`);
-					const matchedConditionEffects = existingConditionEffects.filter(
-						(e) => e.getFlag("ironsworn-impacts", "conditionId") === conditionId
-					);
-
-					// Scenario 2: if duplicates are allowed, and existing conditions should be replaced, add any existing conditions to update
-					if (replaceExisting) {
-						for (const matchedCondition of matchedConditionEffects) {
-							updateEffects.push({ id: matchedCondition.id, ...effect });
-						}
-					}
-
-					// Scenario 2 cont'd: if the condition is not matched, it must be new, so add to the new effects
-					// Scenario 3: if duplicates are not allowed, and existing conditions are not replaced, just add the new conditions
-					if (!matchedConditionEffects.length) newEffects.push(effect);
-				}
-			}
-
-			// If the any of the conditions remove others, remove all conditions
-			// @todo maybe add this to the logic above?
-			if (conditions.some((c) => c?.options?.removeOthers)) {
+			if (conditions.some((c) => c.options?.removeOthers)) {
 				await EnhancedConditions.removeAllConditions(actor, { warn: false });
 			}
 
-			const createData = hasDuplicates ? newEffects : effects;
-			const updateData = updateEffects;
-			// If system is dnd3.5e, then prevent upstream updates to avoid condition being immediately removed
-			const stopUpdates = game.system.id === "D35E";
+			const existing = actor.effects.contents.filter((e) => e.getFlag(MODULE_ID, "conditionId"));
+			const create = [];
+			const update = [];
+			for (const effect of effects) {
+				const conditionId = effect.flags[MODULE_ID].conditionId;
+				const matches = existing.filter((e) => e.getFlag(MODULE_ID, "conditionId") === conditionId);
+				if (!matches.length || (allowDuplicates && !replaceExisting)) create.push(effect);
+				else if (allowDuplicates && replaceExisting) {
+					for (const match of matches) update.push({ ...effect, _id: match.id });
+				}
+			}
 
-			if (createData.length) await actor.createEmbeddedDocuments("ActiveEffect", createData, { stopUpdates });
-			if (updateData.length) await actor.updateEmbeddedDocuments("ActiveEffect", updateData, { stopUpdates });
+			if (create.length) await actor.createEmbeddedDocuments("ActiveEffect", create);
+			if (update.length) await actor.updateEmbeddedDocuments("ActiveEffect", update);
 		}
 	}
 
 	/**
-	 * Gets a condition by name from the Condition Map
-	 * @param {*} conditionName
-	 * @param {*} map
-	 * @param {object} options
-	 * @param {*} options.warn
-	 * @returns {string[] | string | undefined}
+	 * Get conditions from the map by name
+	 * @param {string[]|string} conditionName The condition name or names
+	 * @param {object} [options]
+	 * @param {boolean} [options.warn] Show a notification when no name is given
+	 * @returns {object[]|object|undefined}
 	 */
-	static getCondition(conditionName, map = null, { warn = false } = {}) {
+	static getCondition(conditionName, { warn = false } = {}) {
 		if (!conditionName) {
-			if (warn) ui.notifications.error(game.i18n.localize("CLT.ENHANCED_CONDITIONS.GetCondition.Failed.NoCondition"));
+			report(warn, "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.GetCondition.Failed.NoCondition");
+			return undefined;
 		}
-
 		return EnhancedConditions._lookupConditionByName(conditionName);
 	}
 
 	/**
-	 * Retrieves all active conditions for one or more given entities (Actors or Tokens)
-	 * @param {Actor | Token} entities  one or more Actors or Tokens to get Conditions from
-	 * @param {object} options
-	 * @param {boolean} options.warn  output notifications
-	 * @returns {string[] | string | undefined}
+	 * The active conditions on one or more Actors or Tokens
+	 * @param {Actor|Token|Array} [entities] The entities; defaults to the controlled tokens or the user's character
+	 * @param {object} [options]
+	 * @param {boolean} [options.warn] Show notifications
+	 * @returns {object|object[]|null|undefined} `{ entity, conditions }` per entity with conditions
 	 * @example
-	 * // Get conditions for an Actor named "Bob"
-	 * game.clt.getConditions(game.actors.getName("Bob"));
-	 * @example
-	 * // Get conditions for the currently controlled Token
-	 * game.clt.getConditions();
+	 * game.ironswornImpacts.getConditions(game.actors.getName("Kira"));
 	 */
 	static getConditions(entities = null, { warn = true } = {}) {
-		if (!entities) {
-			// First check for any controlled tokens
-			if (canvas?.tokens?.controlled.length) entities = canvas.tokens.controlled;
-			// Then check if the user has an assigned character
-			else if (game.user.character) entities = game.user.character;
-		}
-
-		if (!entities) {
-			if (warn) ui.notifications.error(game.i18n.localize("CLT.ENHANCED_CONDITIONS.GetConditions.Failed.NoToken"));
-			console.log(
-				`Ironsworn Impacts - Enhanced Conditions | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.GetConditions.Failed.NoToken"
-				)}`
-			);
-			return;
-		}
-
-		const map = game.settings.get("ironsworn-impacts", "activeConditionMap");
-
-		if (!map || !map.length) {
-			if (warn) ui.notifications.error(game.i18n.localize("CLT.ENHANCED_CONDITIONS.GetConditions.Failed.NoCondition"));
-			console.log(
-				`Ironsworn Impacts - Enhanced Conditions | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.GetConditions.Failed.NoCondition"
-				)}`
-			);
-			return;
-		}
-
-		if (!(entities instanceof Array)) {
-			entities = [entities];
-		}
+		const targets = resolveEntities(entities);
+		if (!targets.length) return report(warn, "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.GetConditions.Failed.NoToken");
 
 		const results = [];
-
-		for (let entity of entities) {
-			const actor =
-				entity instanceof Actor
-					? entity
-					: entity instanceof Token || entity instanceof TokenDocument
-						? entity.actor
-						: null;
-
-			const effects = actor?.effects.contents;
-
-			if (!effects) continue;
-
-			const effectIds =
-				effects instanceof Array
-					? effects.map((e) => e.getFlag("ironsworn-impacts", "conditionId"))
-					: effects.getFlag("ironsworn-impacts", "conditionId");
-
-			if (!effectIds.length) continue;
-
-			const entityConditions = {
-				entity: entity,
-				conditions: EnhancedConditions.lookupEntryMapping(effectIds)
-			};
-
-			results.push(entityConditions);
+		for (const entity of targets) {
+			const ids = (toActor(entity)?.effects.contents ?? [])
+				.map((e) => e.getFlag(MODULE_ID, "conditionId"))
+				.filter(Boolean);
+			if (!ids.length) continue;
+			const conditions = EnhancedConditions.lookupEntryMapping(ids);
+			if (conditions) results.push({ entity, conditions });
 		}
 
 		if (!results.length) {
-			if (warn) ui.notifications.notify(game.i18n.localize("CLT.ENHANCED_CONDITIONS.GetConditions.Failed.NoResults"));
-			console.log(
-				`Ironsworn Impacts - Enhanced Conditions | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.GetConditions.Failed.NoResults"
-				)}`
-			);
+			if (warn) {
+				ui.notifications.info(game.i18n.localize(
+					"IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.GetConditions.Failed.NoResults"
+				));
+			}
 			return null;
 		}
-
-		return results.length > 1 ? results : results.shift();
+		return results.length > 1 ? results : results[0];
 	}
 
 	/**
-	 * Gets the Active Effect data (if any) for the given conditions
-	 * @param {Array} conditions
-	 * @returns {Array} statusEffects
+	 * Status effect data for conditions
+	 * @param {object[]|object} conditions The conditions
+	 * @returns {object[]}
 	 */
 	static getActiveEffects(conditions) {
 		return EnhancedConditions._prepareStatusEffects(conditions);
 	}
 
 	/**
-	 * Gets any Active Effect instances present on the entities (Actor/s or Token/s) that are mapped Conditions
-	 * @param {string} entities  the entities to check
-	 * @param {Array} map  the Condition map to check (optional)
-	 * @param {boolean} warn  output notifications
-	 * @returns {Map | object | undefined} A Map containing the Actor Id and the Condition Active Effect instances if any
+	 * The condition effects on one or more Actors or Tokens
+	 * @param {Actor|Token|Array} [entities] The entities; defaults to the controlled tokens or the user's character
+	 * @param {object} [options]
+	 * @param {boolean} [options.warn] Show notifications
+	 * @returns {Collection|ActiveEffect[]|ActiveEffect|null|undefined}
 	 */
-	static getConditionEffects(entities, map = null, { warn = true } = {}) {
-		if (!entities) {
-			// First check for any controlled tokens
-			if (canvas?.tokens?.controlled.length) entities = canvas.tokens.controlled;
-			else if (game.user.character) entities = game.user.character;
+	static getConditionEffects(entities = null, { warn = true } = {}) {
+		const targets = resolveEntities(entities);
+		if (!targets.length) {
+			return report(warn, "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.GetConditionEffects.Failed.NoEntity");
 		}
 
-		if (!entities) {
-			if (warn) ui.notifications.error(
-				game.i18n.localize("CLT.ENHANCED_CONDITIONS.GetConditionEffects.Failed.NoEntity")
-			);
-			console.log(
-				`Ironsworn Impacts - Enhanced Conditions | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.RemoveCondition.Failed.NoToken"
-				)}`
-			);
-			return;
+		const results = new foundry.utils.Collection();
+		for (const entity of targets) {
+			const effects = (toActor(entity)?.effects.contents ?? [])
+				.filter((e) => e.getFlag(MODULE_ID, "conditionId"));
+			if (effects.length) results.set(entity.id, effects.length > 1 ? effects : effects[0]);
 		}
-
-		entities = entities instanceof Array ? entities : [entities];
-
-		if (!map) map = game.settings.get("ironsworn-impacts", "activeConditionMap");
-
-		let results = new Collection();
-
-		for (const entity of entities) {
-			const actor =
-				entity instanceof Actor
-					? entity
-					: entity instanceof Token || entity instanceof TokenDocument
-						? entity.actor
-						: null;
-			const activeEffects = actor.effects.contents;
-
-			if (!activeEffects.length) continue;
-
-			const conditionEffects = activeEffects.filter((ae) => ae.getFlag("ironsworn-impacts", "conditionId"));
-
-			if (!conditionEffects.length) continue;
-
-			results.set(entity.id, conditionEffects.length > 1 ? conditionEffects : conditionEffects.shift());
-		}
-
 		if (!results.size) return null;
-
 		return results.size > 1 ? results : results.values().next().value;
 	}
 
 	/**
-	 * Checks if the provided Entity (Actor or Token) has the given condition
-	 * @param {string | Array} conditionName  the name/s of the condition or conditions to check for
-	 * @param {Actor | Token | Array} entities  the entity or entities to check (Actor/s or Token/s)
-	 * @param {object} [options]  options object
-	 * @param {boolean} [options.warn]  whether or not to output notifications
-	 * @returns {boolean} hasCondition  Returns true if one or more of the provided entities has one or more of the provided conditions
-	 * @example
-	 * // Check for the "Blinded" condition on Actor "Bob"
-	 * game.clt.hasCondition("Blinded", game.actors.getName("Bob"));
-	 * @example
-	 * // Check for the "Charmed" and "Deafened" conditions on the controlled tokens
-	 * game.clt.hasCondition(["Charmed", "Deafened"]);
+	 * Whether any of the entities has any of the conditions
+	 * @param {string[]|string} conditionName The condition name or names
+	 * @param {Actor|Token|Array} [entities] The entities; defaults to the controlled tokens or the user's character
+	 * @param {object} [options]
+	 * @param {boolean} [options.warn] Show notifications
+	 * @returns {boolean}
 	 */
 	static hasCondition(conditionName, entities = null, { warn = true } = {}) {
 		if (!conditionName) {
-			if (warn) ui.notifications.error(game.i18n.localize("CLT.ENHANCED_CONDITIONS.HasCondition.Failed.NoCondition"));
-			console.log(
-				`Ironsworn Impacts - Enhanced Conditions | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.HasCondition.Failed.NoCondition"
-				)}`
-			);
+			report(warn, "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.HasCondition.Failed.NoCondition");
 			return false;
 		}
-
-		if (!entities) {
-			// First check for any controlled tokens
-			if (canvas?.tokens?.controlled.length) entities = canvas.tokens.controlled;
-			// Then check if the user has an assigned character
-			else if (game.user.character) entities = game.user.character;
-		}
-
-		if (!entities) {
-			if (warn) ui.notifications.error(game.i18n.localize("CLT.ENHANCED_CONDITIONS.HasCondition.Failed.NoToken"));
-			console.log(
-				`Ironsworn Impacts - Enhanced Conditions | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.HasCondition.Failed.NoToken"
-				)}`
-			);
+		const targets = resolveEntities(entities);
+		if (!targets.length) {
+			report(warn, "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.HasCondition.Failed.NoToken");
 			return false;
 		}
-
-		entities = entities instanceof Array ? entities : [entities];
-
-		let conditions = EnhancedConditions._lookupConditionByName(conditionName);
-
-		if (!conditions) {
-			if (warn) ui.notifications.error(game.i18n.localize("CLT.ENHANCED_CONDITIONS.HasCondition.Failed.NoMapping"));
-			console.log(
-				`Ironsworn Impacts - Enhanced Conditions | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.RemoveCondition.Failed.NoMapping"
-				)}`
-			);
+		const found = EnhancedConditions._lookupConditionByName(conditionName);
+		if (!found) {
+			report(warn, "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.HasCondition.Failed.NoMapping");
 			return false;
 		}
-
-		conditions = EnhancedConditions._prepareStatusEffects(conditions);
-		conditions = conditions instanceof Array ? conditions : [conditions];
-
-		for (let entity of entities) {
-			const actor =
-				entity instanceof Actor
-					? entity
-					: entity instanceof Token || entity instanceof TokenDocument
-						? entity.actor
-						: null;
-
-			if (!actor.effects.size) continue;
-
-			const conditionEffect = actor.effects.contents.some((ae) => {
-				return conditions.some(
-					(e) =>
-						e?.flags["ironsworn-impacts"].conditionId
-						=== ae.getFlag("ironsworn-impacts", "conditionId")
-				);
-			});
-
-			if (conditionEffect) return true;
-		}
-
-		return false;
+		const ids = new Set([found].flat().map((c) => c.id));
+		return targets.some((entity) => (toActor(entity)?.effects.contents ?? [])
+			.some((e) => ids.has(e.getFlag(MODULE_ID, "conditionId"))));
 	}
 
 	/**
-	 * Removes one or more named conditions from an Entity (Actor/Token)
-	 * @param {string} conditionName  the name of the Condition to remove
-	 * @param {Actor | Token} entities  One or more Actors or Tokens
-	 * @param {object} options  options for removal
-	 * @param {boolean} options.warn  whether or not to raise warnings on errors
+	 * Remove one or more conditions from Actors or Tokens
+	 * Disabled and suppressed condition effects are removed too.
+	 * @param {string[]|string} conditionName The condition name or names
+	 * @param {Actor|Token|Array} [entities] The entities; defaults to the controlled tokens or the user's character
+	 * @param {object} [options]
+	 * @param {boolean} [options.warn] Show notifications
 	 * @example
-	 * // Remove Condition named "Blinded" from an Actor named Bob
-	 * game.clt.removeCondition("Blinded", game.actors.getName("Bob"));
-	 * @example
-	 * // Remove Condition named "Charmed" from the currently controlled Token, but don't show any warnings if it fails.
-	 * game.clt.removeCondition("Charmed", {warn=false});
+	 * game.ironswornImpacts.removeCondition("Wounded", game.actors.getName("Kira"));
 	 */
 	static async removeCondition(conditionName, entities = null, { warn = true } = {}) {
-		if (!entities) {
-			// First check for any controlled tokens
-			if (canvas?.tokens?.controlled.length) entities = canvas.tokens.controlled;
-			else if (game.user.character) entities = game.user.character;
-			else entities = null;
+		const targets = resolveEntities(entities);
+		if (!targets.length) return report(warn, "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.RemoveCondition.Failed.NoToken");
+
+		const found = EnhancedConditions._lookupConditionByName(conditionName);
+		if (!found) {
+			return report(warn, "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.RemoveCondition.Failed.NoCondition", conditionName);
 		}
+		const ids = new Set([found].flat().map((c) => c.id));
 
-		if (!entities) {
-			if (warn) ui.notifications.error(game.i18n.localize("CLT.ENHANCED_CONDITIONS.RemoveCondition.Failed.NoToken"));
-			console.log(
-				`Ironsworn Impacts - Enhanced Conditions | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.RemoveCondition.Failed.NoToken"
-				)}`
-			);
-			return;
-		}
-
-		if (!(conditionName instanceof Array)) conditionName = [conditionName];
-
-		const conditions = EnhancedConditions._lookupConditionByName(conditionName);
-
-		if (!conditions || (conditions instanceof Array && !conditions.length)) {
-			if (warn) ui.notifications.error(
-				`${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.RemoveCondition.Failed.NoCondition"
-				)} ${conditionName}`
-			);
-			console.log(
-				`Ironsworn Impacts - Enhanced Conditions | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.RemoveCondition.Failed.NoCondition"
-				)}`,
-				conditionName
-			);
-			return;
-		}
-
-		let effects = EnhancedConditions.getActiveEffects(conditions);
-
-		if (!effects) {
-			if (warn) ui.notifications.error(game.i18n.localize("ENHANCED_CONDTIONS.RemoveCondition.Failed.NoEffect"));
-			console.log(
-				`Ironsworn Impacts - Enhanced Condition | ${game.i18n.localize(
-					"ENHANCED_CONDTIONS.RemoveCondition.Failed.NoEffect"
-				)}`,
-				conditionName
-			);
-			return;
-		}
-
-		if (!(effects instanceof Array)) effects = [effects];
-
-		if (entities && !(entities instanceof Array)) entities = [entities];
-
-		for (let entity of entities) {
-			const actor =
-				entity instanceof Actor
-					? entity
-					: entity instanceof Token || entity instanceof TokenDocument
-						? entity.actor
-						: null;
-			const toRemove = actor.appliedEffects?.filter((e) => effects.find((r) => e.statuses.has(r.id)));
-
-			if (!toRemove || (toRemove && !toRemove.length)) {
-				if (warn) ui.notifications.warn(
-					`${conditionName} ${game.i18n.localize(
-						"CLT.ENHANCED_CONDITIONS.RemoveCondition.Failed.NotActive"
-					)}`
-				);
-				console.log(
-					`Ironsworn Impacts - Enhanced Conditions | ${conditionName} ${game.i18n.localize(
-						"CLT.ENHANCED_CONDITIONS.RemoveCondition.Failed.NotActive"
-					)}")`
-				);
-				return;
+		for (const entity of targets) {
+			const actor = toActor(entity);
+			if (!actor) continue;
+			const toRemove = actor.effects.contents.filter((e) => ids.has(e.getFlag(MODULE_ID, "conditionId"))
+				|| [...(e.statuses ?? [])].some((s) => ids.has(s)));
+			if (!toRemove.length) {
+				if (warn) {
+					ui.notifications.warn(`${conditionName} ${game.i18n.localize(
+						"IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.RemoveCondition.Failed.NotActive"
+					)}`);
+				}
+				continue;
 			}
-
 			await actor.deleteEmbeddedDocuments("ActiveEffect", toRemove.map((e) => e.id));
 		}
 	}
 
 	/**
-	 * Removes all conditions from the provided entities
-	 * @param {Actors | Tokens} entities  One or more Actors or Tokens to remove Conditions from
-	 * @param {object} options
-	 * @param {boolean} options.warn  output notifications
-	 * @example
-	 * // Remove all Conditions on an Actor named Bob
-	 * game.clt.removeAllConditions(game.actors.getName("Bob"));
-	 * @example
-	 * // Remove all Conditions on the currently controlled Token
-	 * game.clt.removeAllConditions();
+	 * Remove all conditions from Actors or Tokens
+	 * @param {Actor|Token|Array} [entities] The entities; defaults to the controlled tokens or the user's character
+	 * @param {object} [options]
+	 * @param {boolean} [options.warn] Show notifications
 	 */
 	static async removeAllConditions(entities = null, { warn = true } = {}) {
-		if (!entities) {
-			// First check for any controlled tokens
-			if (canvas?.tokens?.controlled.length) entities = canvas.tokens.controlled;
-			else if (game.user.character) entities = game.user.character;
-		}
+		const targets = resolveEntities(entities);
+		if (!targets.length) return report(warn, "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.RemoveCondition.Failed.NoToken");
 
-		if (!entities) {
-			if (warn) ui.notifications.error(game.i18n.localize("CLT.ENHANCED_CONDITIONS.RemoveCondition.Failed.NoToken"));
-			console.log(
-				`Ironsworn Impacts - Enhanced Conditions | ${game.i18n.localize(
-					"CLT.ENHANCED_CONDITIONS.RemoveCondition.Failed.NoToken"
-				)}`
-			);
-			return;
-		}
-
-		entities = entities instanceof Array ? entities : [entities];
-
-		for (let entity of entities) {
-			const actor =
-				entity instanceof Actor
-					? entity
-					: entity instanceof Token || entity instanceof TokenDocument
-						? entity.actor
-						: null;
-
-			let actorConditionEffects = EnhancedConditions.getConditionEffects(actor, { warn: false });
-
-			if (!actorConditionEffects) continue;
-
-			actorConditionEffects =
-				actorConditionEffects instanceof Array ? actorConditionEffects : [actorConditionEffects];
-
-			const effectIds = actorConditionEffects.map((ace) => ace.id);
-
-			await actor.deleteEmbeddedDocuments("ActiveEffect", effectIds);
+		for (const entity of targets) {
+			const actor = toActor(entity);
+			if (!actor) continue;
+			const ids = actor.effects.contents.filter((e) => e.getFlag(MODULE_ID, "conditionId")).map((e) => e.id);
+			if (ids.length) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
 		}
 	}
 }

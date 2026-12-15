@@ -1,5 +1,5 @@
+import { filterByName, mapFromFormData, sortByName, updateCondition } from "../lib/conditions.js";
 import { Sidekick } from "../sidekick.js";
-import { TrigglerForm } from "../triggler/triggler-form.js";
 import EnhancedConditionMacroConfig from "./enhanced-condition-macro.js";
 import EnhancedConditionOptionConfig from "./enhanced-condition-option.js";
 import EnhancedConditionTriggerConfig from "./enhanced-condition-trigger.js";
@@ -14,8 +14,7 @@ const { HandlebarsApplicationMixin, ApplicationV2 } = foundry.applications.api;
 export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 	constructor(_object, options = {}) {
 		super(options);
-		game.clt.conditionLab = this;
-		this.data = null;
+		game.ironswornImpacts.conditionLab = this;
 		this.system = game.system.id;
 		this.initialMapType = game.settings.get("ironsworn-impacts", "conditionMapType");
 		this.mapType = null;
@@ -28,20 +27,20 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 	}
 
 	static DEFAULT_OPTIONS = {
-		id: "cub-condition-lab",
+		id: "ironsworn-impacts-condition-lab",
 		window: {
-			title: "CLT.ENHANCED_CONDITIONS.Lab.Title",
+			title: "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.Title",
 			resizable: true,
 			controls: [
 				{
 					action: "import",
 					icon: "fas fa-file-import",
-					label: "CLT.WORDS.Import"
+					label: "IRONSWORN_IMPACTS.WORDS.Import"
 				},
 				{
 					action: "export",
 					icon: "fas fa-file-export",
-					label: "CLT.WORDS.Export"
+					label: "IRONSWORN_IMPACTS.WORDS.Export"
 				}
 			]
 		},
@@ -75,35 +74,22 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 		return EnhancedConditions._prepareMap(mergedMap);
 	}
 
-	get isEditable() {
-		return true;
-	}
-
 	/**
 	 * Prepares context data for the template
 	 */
 	async _prepareContext(_options) {
 		const sortDirection = this.sortDirection;
 		const sortTitle = game.i18n.localize(
-			`CLT.ENHANCED_CONDITIONS.ConditionLab.SortAnchorTitle.${sortDirection ? sortDirection : "unsorted"}`
+			`IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.ConditionLab.SortAnchorTitle.${sortDirection ? sortDirection : "unsorted"}`
 		);
-		const filterTitle = game.i18n.localize("CLT.ENHANCED_CONDITIONS.ConditionLab.FilterInputTitle");
+		const filterTitle = game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.ConditionLab.FilterInputTitle");
 		const filterValue = this.filterValue;
 
 		const mapTypeChoices = { ...game.settings.settings.get("ironsworn-impacts.conditionMapType").choices };
 
-		if (this.initialMap.length) {
-			mapTypeChoices.default = game.i18n.localize("CLT.SETTINGS.EnhancedConditions.MapType.Choices.inferred");
-		} else {
-			delete mapTypeChoices.default;
-		}
-
 		this.mapType ||= this.initialMapType || "other";
 		const conditionMap = (this.map ||= foundry.utils.duplicate(this.initialMap));
-		const triggers = game.settings.get("ironsworn-impacts", "storedTriggers").map((t) => [t.id, t.text]);
-
 		const isDefault = this.mapType === "default";
-		const disableChatOutput = isDefault;
 
 		for (const condition of conditionMap) {
 			condition.name = game.i18n.localize(condition.name ?? condition.label);
@@ -162,19 +148,15 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 			conditionMap,
 			displayedMap,
 			conditionMapLength,
-			triggers,
 			isDefault,
-			disableChatOutput,
 			unsavedMap
 		};
-
-		this.data = data;
 		return data;
 	}
 
 	_onRender(_context, _options) {
 		const html = this.element;
-		ui.clt.conditionLab = this;
+		ui.ironswornImpacts.conditionLab = this;
 
 		const find = (sel) => html.querySelectorAll(sel);
 		const on = (sel, evt, fn) => find(sel).forEach((el) => el.addEventListener(evt, fn));
@@ -182,7 +164,6 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 		find("input").forEach((el) => el.addEventListener("change", (e) => this._onChangeInputs(e)));
 		on("select.map-type", "change", (e) => this._onChangeMapType(e));
 		on("button.active-effect-config", "click", (e) => this._onClickActiveEffectConfig(e));
-		on("a.trigger", "click", (e) => this._onOpenTrigglerForm(e));
 		on("a[name='add-row']", "click", (e) => this._onAddRow(e));
 		on("a.remove-row", "click", (e) => this._onRemoveRow(e));
 		on(".row-controls a.move-up, .row-controls a.move-down", "click", (e) => this._onChangeSortOrder(e));
@@ -195,9 +176,7 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 		on("button.option-config", "click", (e) => this._onClickOptionConfig(e));
 		on("a.remove-reference", "click", (e) => this._onRemoveReference(e));
 
-		if (this.isEditable) {
-			find("img[data-edit]").forEach((el) => el.addEventListener("click", this._onEditImage.bind(this)));
-		}
+		find("img[data-edit]").forEach((el) => el.addEventListener("click", this._onEditImage.bind(this)));
 
 		// drag-drop
 		find("div.text-entry.reference").forEach((el) => {
@@ -207,10 +186,12 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 	}
 
 	/**
-	 * Enriches submit data with existing map to ensure continuity
+	 * Collect the form values, with each row's condition id
+	 * Rows are numbered in the order they are shown (sorted and filtered), so ids come from the displayed map.
+	 * @returns {object}
 	 */
 	_buildSubmitData() {
-		const map = this.sortDirection ? this._sortMapByName(this.map) : this.map;
+		const map = this.displayedMap ?? this.map;
 		const baseData = map?.reduce((acc, entry, index) => {
 			acc[`id-${index}`] = entry.id;
 			return acc;
@@ -227,70 +208,12 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 	}
 
 	/**
-	 * Processes the Form Data and builds a usable Condition Map
+	 * Build a condition map from the form data
+	 * @param {object} formData The form values
+	 * @returns {object[]}
 	 */
 	_processFormData(formData) {
-		let ids = [];
-		let conditions = [];
-		let icons = [];
-		let references = [];
-		let newMap = [];
-		const rows = [];
-		const existingMap = this.map ?? game.settings.get("ironsworn-impacts", "activeConditionMap");
-
-		const conditionRegex = /condition/i;
-		const idRegex = new RegExp(/^id/, "i");
-		const iconRegex = /icon/i;
-		const referenceRegex = /reference/i;
-		const rowRegex = new RegExp(/\d+$/);
-
-		for (let e in formData) {
-			const rowMatch = e.match(rowRegex);
-			const row = rowMatch ? rowMatch[0] : null;
-
-			if (!row) continue;
-
-			rows.push(row);
-
-			if (e.match(idRegex)) {
-				ids[row] = formData[e];
-			} else if (e.match(conditionRegex)) {
-				conditions[row] = formData[e];
-			} else if (e.match(iconRegex)) {
-				icons[row] = formData[e];
-			} else if (e.match(referenceRegex)) {
-				references[row] = formData[e];
-			}
-		}
-
-		const uniqueRows = [...new Set(rows)];
-
-		for (let i = 0; i < uniqueRows.length; i++) {
-			const id = ids[i] ?? null;
-			const name = conditions[i];
-			const existingCondition = existingMap && id ? existingMap.find((c) => c.id === id) : null;
-			const {
-				activeEffect = null,
-				applyTrigger = null,
-				removeTrigger = null,
-				macros = null,
-				options = {}
-			} = existingCondition || {};
-
-			newMap.push({
-				id,
-				name,
-				img: icons[i],
-				reference: references[i],
-				applyTrigger,
-				removeTrigger,
-				activeEffect,
-				macros,
-				options
-			});
-		}
-
-		return newMap;
+		return mapFromFormData(formData, this.map ?? game.settings.get("ironsworn-impacts", "activeConditionMap"));
 	}
 
 	/**
@@ -310,9 +233,17 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 		const showDialogSetting = game.settings.get("ironsworn-impacts", "showSortDirectionDialog");
 
 		if (this.sortDirection && showDialogSetting) {
+			const checkboxText = game.i18n.localize(
+				"IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.ConditionLab.SortDirectionSave.CheckboxText"
+			);
 			await foundry.applications.api.DialogV2.confirm({
-				window: { title: game.i18n.localize("CLT.ENHANCED_CONDITIONS.ConditionLab.SortDirectionSave.Title") },
-				content: game.i18n.localize("CLT.ENHANCED_CONDITIONS.ConditionLab.SortDirectionSave.Content"),
+				window: {
+					title: game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.ConditionLab.SortDirectionSave.Title")
+				},
+				content: `<p>${game.i18n.localize(
+					"IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.ConditionLab.SortDirectionSave.Content"
+				)}</p><div class="form-group"><label class="dont-show-again-checkbox">${checkboxText}`
+					+ "<input type=\"checkbox\" name=\"dont-show-again\"></label></div>",
 				yes: {
 					callback: (_event, _button, dialog) => {
 						const checkbox = dialog.element.querySelector("input[name='dont-show-again']");
@@ -338,18 +269,32 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 	}
 
 	/**
-	 * Process Ironsworn Impacts formdata and then save changes
+	 * Save the form
+	 * In "default" mode the map is the module's default map: names and icons can't be edited there, and the config
+	 * dialogs switch the map to "custom" when they change a condition, so nothing is silently reverted on reload.
+	 * @param {object} formData The expanded form data
 	 */
 	async _processFormUpdate(formData) {
-		const mapType = formData["map-type"];
-		let newMap = this.updatedMap;
+		const mapType = formData["map-type"] ?? this.mapType;
+		const newMap = mapType === "default" ? EnhancedConditions.getDefaultMap() : this.updatedMap;
+		await this._saveMapping(newMap, mapType);
+	}
 
-		if (mapType === "default") {
-			const defaultMap = EnhancedConditions.getDefaultMap(this.system);
-			newMap = foundry.utils.mergeObject(newMap, defaultMap);
-		}
-
-		this._saveMapping(newMap, mapType);
+	/**
+	 * Save changes to one condition made in a config dialog (effect, triggers, macros or options)
+	 * Unsaved edits in the Lab are kept. A default map becomes a custom map, because default maps always follow the
+	 * module's defaults.
+	 * @param {string} conditionId The condition id
+	 * @param {object} changes     The properties to change
+	 * @returns {Promise<boolean>}  Whether the condition was found and saved
+	 */
+	async saveCondition(conditionId, changes) {
+		const map = updateCondition(this.updatedMap, conditionId, changes)
+			?? updateCondition(this.map ?? [], conditionId, changes);
+		if (!map) return false;
+		const mapType = this.mapType === "default" ? "custom" : this.mapType;
+		await this._saveMapping(map, mapType);
+		return true;
 	}
 
 	/**
@@ -370,10 +315,9 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 	 */
 	async _finaliseSave(preparedMap) {
 		this.map = this.initialMap = preparedMap;
-		this.unsaved = false;
 		this.sortDirection = "";
 
-		ui.notifications.info(game.i18n.localize("CLT.ENHANCED_CONDITIONS.Lab.SaveSuccess"));
+		ui.notifications.info(game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.SaveSuccess"));
 		this.render();
 	}
 
@@ -401,13 +345,19 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 	 */
 	async _importFromJSONDialog() {
 		foundry.applications.api.DialogV2.wait({
-			window: { title: game.i18n.localize("CLT.ENHANCED_CONDITIONS.Lab.ImportTitle") },
-			content: await foundry.applications.handlebars.renderTemplate("modules/ironsworn-impacts/templates/import-conditions.html", {}),
+			window: { title: game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.ImportTitle") },
+			content: await foundry.applications.handlebars.renderTemplate(
+				"modules/ironsworn-impacts/templates/import-conditions.html",
+				{
+					notes: game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.ImportNotes"),
+					warning: game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.ImportWarning")
+				}
+			),
 			buttons: [
 				{
 					action: "import",
 					icon: "fas fa-file-import",
-					label: game.i18n.localize("CLT.WORDS.Import"),
+					label: game.i18n.localize("IRONSWORN_IMPACTS.WORDS.Import"),
 					callback: (_event, _button, dialog) => {
 						this._processImport(dialog.element);
 					}
@@ -430,7 +380,7 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 		const fileInput = form.elements["data"] ?? form.data;
 
 		if (!fileInput.files.length) {
-			return ui.notifications.error(game.i18n.localize("CLT.ENHANCED_CONDITIONS.Lab.Import.NoFile"));
+			return ui.notifications.error(game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.Import.NoFile"));
 		}
 
 		const jsonFile = await foundry.utils.readTextFromFile(fileInput.files[0]);
@@ -442,30 +392,6 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 		this.mapType = "other";
 		this.map = map;
 		this.render();
-	}
-
-	/* -------------------------------------------- */
-	/*                 Hook Handlers                */
-	/* -------------------------------------------- */
-
-	static _onRenderSaveDialog(app, html, data) {
-		const contentDiv = html[0]?.querySelector("div.dialog-content") ?? html.querySelector?.("div.dialog-content");
-		const checkbox = `<div class="form-group"><label class="dont-show-again-checkbox">${game.i18n.localize(
-			"CLT.ENHANCED_CONDITIONS.ConditionLab.SortDirectionSave.CheckboxText"
-		)}<input type="checkbox" name="dont-show-again"></label></div>`;
-		contentDiv?.insertAdjacentHTML("beforeend", checkbox);
-		app.setPosition?.({ height: (app.position?.height ?? 200) + 32 });
-	}
-
-	static _onRenderRestoreDefaultsDialog(app, html, data) {
-		if (game.clt.conditionLab.mapType !== "default") return;
-		const contentDiv = html[0]?.querySelector("div.dialog-content") ?? html.querySelector?.("div.dialog-content");
-		const checkbox = `<div class="form-group">
-		<label>${game.i18n.localize("CLT.ENHANCED_CONDITIONS.ConditionLab.RestoreDefaultClearCache.CheckboxText")}</label>
-		<input type="checkbox" name="clear-cache">
-		</div>`;
-		contentDiv?.insertAdjacentHTML("beforeend", checkbox);
-		app.setPosition?.({ height: (app.position?.height ?? 200) + 32 });
 	}
 
 	/* -------------------------------------------- */
@@ -500,7 +426,7 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 	}
 
 	_filterMapByName(map, filter) {
-		return map.map((c) => ({ ...c, hidden: !c.name.toLowerCase().includes(filter.toLowerCase()) }));
+		return filterByName(map, filter);
 	}
 
 	async _onChangeMapType(event) {
@@ -523,7 +449,6 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 				break;
 		}
 
-		this.data = null;
 		this.render();
 	}
 
@@ -546,7 +471,7 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 		delete conditionEffect.id;
 		if (!conditionEffect.name) conditionEffect.name = condition.name;
 		const effect = new ActiveEffect(conditionEffect, {
-			parent: new Item({ name: "Global", type: "base" })
+			parent: new CONFIG.Item.documentClass({ name: "Global", type: "base" })
 		});
 		effect.testUserPermission = () => true;
 
@@ -571,15 +496,6 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 		input.dispatchEvent(new Event("change"));
 	}
 
-	_onOpenTrigglerForm(event) {
-		event.preventDefault();
-		const anchor = event.currentTarget;
-		const select = anchor.parentElement.nextElementSibling;
-		const id = select.value;
-		const conditionLabRow = select.name.match(/\d+$/)[0];
-		new TrigglerForm({ id, conditionLabRow }, { parent: this }).render(true);
-	}
-
 	_onAddRow(event) {
 		event.preventDefault();
 
@@ -588,14 +504,7 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 			? Math.max(...existingNewConditions.map((m) => Number(m.name.match(/\d+$/g)[0]))) + 1
 			: 1;
 		const newConditionName = `New Condition ${newConditionIndex}`;
-		const fdMap = this.updatedMap;
-
-		if (this.mapType === "default") {
-			const defaultMap = EnhancedConditions.getDefaultMap(this.system);
-			this.map = foundry.utils.mergeObject(fdMap, defaultMap);
-		} else {
-			this.map = fdMap;
-		}
+		this.map = this.updatedMap;
 
 		const newMap = foundry.utils.duplicate(this.map);
 		const exisitingIds = this.map.filter((c) => c.id).map((c) => c.id);
@@ -605,15 +514,11 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 			name: newConditionName,
 			img: "icons/svg/d20-black.svg",
 			reference: "",
-			trigger: "",
-			options: {
-				outputChat: false
-			}
+			options: {}
 		});
 
 		this.mapType = this.mapType === "default" ? "custom" : this.mapType;
 		this.map = newMap;
-		this.data = null;
 		this.render();
 	}
 
@@ -623,8 +528,8 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 		const row = event.currentTarget.name.match(/\d+$/)[0];
 
 		foundry.applications.api.DialogV2.confirm({
-			window: { title: game.i18n.localize("CLT.ENHANCED_CONDITIONS.Lab.ConfirmDeleteTitle") },
-			content: game.i18n.localize("CLT.ENHANCED_CONDITIONS.Lab.ConfirmDeleteContent"),
+			window: { title: game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.ConfirmDeleteTitle") },
+			content: game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.ConfirmDeleteContent"),
 			yes: {
 				icon: "fa fa-check",
 				callback: async () => {
@@ -634,8 +539,7 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 					this.render();
 				}
 			},
-			no: { icon: "fa fa-times" },
-			defaultYes: false
+			no: { icon: "fa fa-times" }
 		});
 	}
 
@@ -678,30 +582,26 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 	}
 
 	_sortMapByName(map, direction) {
-		return map.sort((a, b) => {
-			if (direction === "desc") return b.name.localeCompare(a.name);
-			return a.name.localeCompare(b.name);
-		});
+		return sortByName(map, direction);
 	}
 
 	_onRestoreDefaults(event) {
 		event.preventDefault();
 		foundry.applications.api.DialogV2.confirm({
-			window: { title: game.i18n.localize("CLT.ENHANCED_CONDITIONS.Lab.RestoreDefaultsTitle") },
-			content: game.i18n.localize("CLT.ENHANCED_CONDITIONS.Lab.RestoreDefaultsContent"),
+			window: { title: game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.RestoreDefaultsTitle") },
+			content: game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.RestoreDefaultsContent"),
 			yes: {
 				icon: "fas fa-check",
 				callback: () => { this._restoreDefaults(); }
 			},
-			no: { icon: "fas fa-times" },
-			defaultYes: false
+			no: { icon: "fas fa-times" }
 		});
 	}
 
 	_onResetForm(event) {
 		foundry.applications.api.DialogV2.confirm({
-			window: { title: game.i18n.localize("CLT.ENHANCED_CONDITIONS.Lab.ResetFormTitle") },
-			content: game.i18n.localize("CLT.ENHANCED_CONDITIONS.Lab.ResetFormContent"),
+			window: { title: game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.ResetFormTitle") },
+			content: game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.ResetFormContent"),
 			yes: {
 				icon: "fa fa-check",
 				callback: () => {
@@ -709,8 +609,7 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 					this.render();
 				}
 			},
-			no: { icon: "fa fa-times" },
-			defaultYes: false
+			no: { icon: "fa fa-times" }
 		});
 	}
 
@@ -727,7 +626,7 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 			}
 			return targetInput.dispatchEvent(new Event("change"));
 		}
-		return ui.notifications.error(game.i18n.localize("CLT.ENHANCED_CONDITIONS.ConditionLab.BadReference"));
+		return ui.notifications.error(game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.ConditionLab.BadReference"));
 	}
 
 	_onClickMacroConfig(event) {
@@ -787,14 +686,16 @@ export class ConditionLab extends HandlebarsApplicationMixin(ApplicationV2) {
 	}
 
 	_onEditImage(event) {
-		const current = event.target.getAttribute("src");
+		// The FilePicker callback runs after the click event, when event.currentTarget is already null.
+		const img = event.currentTarget;
+		const current = img.getAttribute("src");
 		const fp = new foundry.applications.apps.FilePicker.implementation({
 			current,
 			type: "image",
 			callback: (path) => {
-				event.currentTarget.src = path;
-				const iconPath = event.target.closest(".content1").querySelector(".icon-path");
-				iconPath.value = path;
+				img.src = path;
+				const iconPath = img.closest(".content1")?.querySelector(".icon-path");
+				if (iconPath) iconPath.value = path;
 				this.map = this.updatedMap;
 				if (this._hasMapChanged()) this.render();
 			},

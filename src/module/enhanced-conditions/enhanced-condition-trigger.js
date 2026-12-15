@@ -1,3 +1,5 @@
+import { saveConditionChanges } from "./save-condition.js";
+
 const { HandlebarsApplicationMixin, ApplicationV2 } = foundry.applications.api;
 
 /**
@@ -7,12 +9,11 @@ export default class EnhancedConditionTriggerConfig extends HandlebarsApplicatio
 	constructor(object, options = {}) {
 		super(options);
 		this.object = object ?? {};
-		this.initialObject = foundry.utils.duplicate(this.object);
 	}
 
 	static DEFAULT_OPTIONS = {
-		id: "cub-enhanced-condition-trigger-config",
-		window: { title: "CLT.ENHANCED_CONDITIONS.TriggerConfig.Title" },
+		id: "ironsworn-impacts-enhanced-condition-trigger-config",
+		window: { title: "IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.TriggerConfig.Title" },
 		position: { width: 500, height: "auto" },
 		classes: ["sheet"],
 		form: {
@@ -40,18 +41,11 @@ export default class EnhancedConditionTriggerConfig extends HandlebarsApplicatio
 
 	static async #onSubmit(_event, _form, formData) {
 		const data = formData.object;
-		this.object.macros = [];
-
-		for (const field in data) {
-			const type = field.split("-").slice(-1).pop() ?? "";
-			this.object[`${type}Trigger`] = data[field];
-		}
-
-		const map = game.clt.conditions;
-		const newMap = foundry.utils.duplicate(map);
-		const conditionIndex = newMap.findIndex((c) => c.id === this.object.id);
-		newMap[conditionIndex] = this.object;
-		await game.settings.set("ironsworn-impacts", "activeConditionMap", newMap);
-		this.close();
+		const changes = {
+			applyTrigger: data["trigger-select-apply"] || null,
+			removeTrigger: data["trigger-select-remove"] || null
+		};
+		Object.assign(this.object, changes);
+		if (await saveConditionChanges(this.object.id, changes)) await this.close();
 	}
 }

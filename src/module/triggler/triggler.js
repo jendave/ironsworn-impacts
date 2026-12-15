@@ -1,325 +1,72 @@
 import { EnhancedConditions } from "../enhanced-conditions/enhanced-conditions.js";
-import { Sidekick } from "../sidekick.js";
+import { OPERATORS, constructTriggerString, matchingTriggers, prepareTrigger } from "../lib/triggers.js";
 
 /**
- * Handles triggers for other gadgets in the module... or does it?!
+ * Evaluates the stored triggers against actor updates and applies or removes the mapped conditions
  */
 export class Triggler {
-	static OPERATORS = {
-		eq: "=",
-		ne: "≠",
-		lt: "<",
-		lteq: "≤",
-		gt: ">",
-		gteq: "≥"
-	};
+	static OPERATORS = OPERATORS;
 
 	/**
-	 * Parses triggers JSON and returns triggers
-	 * @param {{}} json
-	 * @returns {Array}
+	 * Parse an imported triggers JSON file
+	 * @param {object} json            The parsed file ({ system, triggers })
+	 * @param {object[]} [existing]    Triggers already stored; imported triggers with the same id are skipped
+	 * @returns {object[]}
 	 */
-	static triggersFromJson(json) {
-		if (json.system !== game.system.id) {
-			ui.notifications.warn(game.i18n.localize("CLT.ENHANCED_CONDITIONS.MapMismatch"));
+	static triggersFromJson(json, existing = []) {
+		if (json?.system && json.system !== game.system.id) {
+			ui.notifications.warn(game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.MapMismatch"));
 		}
 		const triggers = [];
-		if (json.triggers) {
-			for (const trigger of json.triggers) {
-				const processedTrigger = Triggler._prepareTrigger(trigger);
-				if (processedTrigger) {
-					triggers.push(processedTrigger);
-				}
-			}
-			return triggers;
+		for (const trigger of json?.triggers ?? []) {
+			const prepared = prepareTrigger(trigger, [...existing, ...triggers]);
+			if (prepared) triggers.push(prepared);
+			else console.warn("Ironsworn Impacts | Skipped an invalid or duplicate trigger", trigger);
 		}
-		return [];
+		return triggers;
 	}
 
 	/**
-	 * Parse the provided Condition Map and prepare it for storage, validating and correcting bad or missing data where possible
-	 * @param {*} trigger
-	 * @returns {boolean | object}
-	 */
-	static _prepareTrigger(trigger) {
-		const { triggerType = "simple", id = null } = trigger;
-
-		// const triggerType = formData?.triggerType;
-
-		if (triggerType === "advanced" && !trigger.advancedName.length) {
-			console.warn(
-				`CLT | Trigger with ID "${id} is defined as an Advanced Trigger but has no Trigger Name.`
-			);
-			return false;
-		}
-
-		const triggers = game.settings.get("ironsworn-impacts", "storedTriggers");
-		const text = triggerType === "simple" ? Triggler._constructString(trigger) : trigger.advancedName;
-
-		if (!text) return false;
-
-		const existingTrigger = triggers.find((t) => t.id === id);
-		if (existingTrigger) {
-			console.warn(`CLT | Trigger with ID "${id} already exists.`);
-			return false;
-		}
-		return {
-			id,
-			...foundry.utils.deepClone(trigger),
-			text
-		};
-	}
-
-	/**
-	 * Construct a string based on trigger parts
-	 * @param {*} parts
+	 * Build the display text of a trigger
+	 * @param {object} parts The trigger data
 	 * @returns {string}
 	 */
 	static _constructString(parts) {
-		const triggerType = parts.triggerType;
-		const operatorText = Triggler.OPERATORS[parts.operator];
-		const advancedOperatorText = Triggler.OPERATORS[parts.advancedOperator];
-
-		const pcOnly = parts.pcOnly ? " (PCs Only)" : "";
-		const npcOnly = parts.npcOnly ? " (NPCs Only)" : "";
-		const notZero = parts.notZero ? " (Not 0)" : "";
-		if (triggerType === "simple") {
-			const property2 = parts.property2 ? ` ${parts.category}.${parts.attribute}.${parts.property2}` : "";
-			return `${parts.category}.${parts.attribute}.${parts.property1} ${operatorText} ${parts.value}${property2}${pcOnly}${npcOnly}${notZero}`;
-		} else if (triggerType === "advanced") {
-			const advancedProperty2 = parts.advancedProperty2 ? ` ${parts.advancedProperty2}` : "";
-			return `${parts.advancedProperty} ${advancedOperatorText} ${parts.advancedValue}${advancedProperty2}${pcOnly}${npcOnly}${notZero}`;
-		}
-		return "";
+		return constructTriggerString(parts);
 	}
 
 	/**
-	 * Executes a trigger calling predefined actions
-	 * @param {*} trigger
-	 * @param {*} target
+	 * Apply and remove the conditions mapped to a trigger, and run the macros linked to it
+	 * @param {object} trigger The trigger
+	 * @param {Actor} actor    The actor the update was for
 	 */
-	static async _executeTrigger(trigger, target) {
-		const actor =
-			target instanceof Actor
-				? target
-				: target instanceof TokenDocument || target instanceof foundry.canvas.placeables.Token
-					? target.actor
-					: null;
-		const token = target instanceof TokenDocument ? target : target instanceof foundry.canvas.placeables.Token ? target.document : null;
-		const conditionMap = game.settings.get("ironsworn-impacts", "activeConditionMap");
-		const matchedApplyConditions = conditionMap.filter((m) => m.applyTrigger === trigger.id);
-		const matchedRemoveConditions = conditionMap.filter((m) => m.removeTrigger === trigger.id);
-		const matchedMacros = game.macros.contents.filter(
-			(m) => m.getFlag("ironsworn-impacts", "macroTrigger") === trigger.id
+	static async _executeTrigger(trigger, actor) {
+		const conditionMap = game.settings.get("ironsworn-impacts", "activeConditionMap") ?? [];
+		const applyNames = conditionMap.filter((m) => m.applyTrigger === trigger.id).map((c) => c.name);
+		const removeNames = conditionMap.filter((m) => m.removeTrigger === trigger.id).map((c) => c.name);
+		const macros = game.macros.contents.filter((m) => m.getFlag("ironsworn-impacts", "macroTrigger") === trigger.id);
+
+		if (applyNames.length) await EnhancedConditions.addCondition(applyNames, actor, { warn: false });
+		if (removeNames.length) await EnhancedConditions.removeCondition(removeNames, actor, { warn: false });
+
+		const token = actor.token ?? actor.getActiveTokens?.(true, true)?.[0] ?? null;
+		for (const macro of macros) await macro.execute({ actor, token });
+	}
+
+	/**
+	 * Evaluate the stored triggers for an actor update
+	 * @param {Actor} actor         The updated actor
+	 * @param {object} update       The update data
+	 * @param {string} entryPoint   The update data prefix the simple triggers start from, e.g. "system"
+	 */
+	static async _processUpdate(actor, update, entryPoint) {
+		if (!actor || !update) return;
+		const triggers = game.settings.get("ironsworn-impacts", "storedTriggers") ?? [];
+		const matched = matchingTriggers(
+			triggers,
+			{ update, entity: actor, hasPlayerOwner: actor.hasPlayerOwner, entryPoint },
+			(trigger, error) => console.warn(`Ironsworn Impacts | Trigger "${trigger?.text ?? trigger?.id}" failed`, error)
 		);
-		const applyConditionNames = matchedApplyConditions.map((c) => c.name);
-		const removeConditionNames = matchedRemoveConditions.map((c) => c.name);
-
-		if (applyConditionNames.length) {
-			await EnhancedConditions.addCondition(applyConditionNames, target, { warn: false });
-		}
-		if (removeConditionNames.length) {
-			await EnhancedConditions.removeCondition(removeConditionNames, target, { warn: false });
-		}
-
-		for (const macro of matchedMacros) {
-			await macro.execute({ actor, token });
-		}
-	}
-
-	/**
-	 * Processes an entity update and evaluates triggers
-	 * @param {*} entity
-	 * @param {*} update
-	 * @param {*} entryPoint1
-	 */
-	static async _processUpdate(entity, update, entryPoint1) {
-		if (!entity || !update) return;
-
-		const triggers = game.settings.get("ironsworn-impacts", "storedTriggers");
-
-		/**
-		 * Avoid issues with Multi-Level Tokens by ignoring clone tokens
-		 * @see Issue #491
-		 */
-		if (foundry.utils.getProperty(entity, "flags.multilevel-tokens.stoken")) {
-			return;
-		}
-
-		const hasPlayerOwner = entity.hasPlayerOwner;
-
-		/**
-		 * process each trigger in turn, checking for a match in the update payload,
-		 * if a match is found, then test the values using the appropriate operator,
-		 * if values match, apply any mapped conditions
-		 * @todo reduce this down to just mapped triggers at least
-		 */
-		for (let trigger of triggers) {
-			const triggerType = trigger.triggerType || "simple";
-			const pcOnly = trigger.pcOnly;
-			const npcOnly = trigger.npcOnly;
-			const notZero = trigger.notZero;
-
-			if ((pcOnly && !hasPlayerOwner) || (npcOnly && hasPlayerOwner)) {
-				continue;
-			}
-
-			let matchString1;
-			let matchString2;
-
-			if (triggerType === "simple") {
-				const baseMatchString = `${entryPoint1}${entryPoint1 ? "." : ""}${trigger.category}${
-					trigger.attribute ? `.${trigger.attribute}` : ""
-				}`;
-				// example : actor.system.attributes.hp.value or actor.data.status.isShaken
-				matchString1 = `${baseMatchString}${trigger.property1 ? `.${trigger.property1}` : ""}`;
-
-				// example: actor.system.hp.max -- note this is unlikely to be in the update data
-				matchString2 = `${baseMatchString}${trigger.property2 ? `.${trigger.property2}` : ""}`;
-			} else if (triggerType === "advanced") {
-				// entry point differs based on actor vs token
-				matchString1 = trigger?.advancedActorProperty;
-				matchString2 = trigger?.advancedActorProperty2;
-				trigger.value = trigger.advancedValue;
-				trigger.operator = trigger.advancedOperator;
-			}
-
-			// If the update doesn't have a value that matches the 1st property this trigger should be skipped
-			if (!foundry.utils.hasProperty(update, matchString1)) {
-				continue;
-			}
-
-			// Get a value from the update that matches the 1st property in the trigger
-			const updateValue = foundry.utils.getProperty(update, matchString1);
-
-			// If the trigger is not allowed to run when value is zero, skip
-			if (updateValue === 0 && notZero) {
-				continue;
-			}
-
-			// Get a value from the entity that matches the 2nd property in the trigger (if any)
-			const property2Value = foundry.utils.getProperty(entity, matchString2);
-
-			// We need the type later
-			const updateValueType = typeof updateValue;
-
-			// example: "="
-			const operator = Triggler.OPERATORS[trigger.operator];
-
-			// percent requires whole different handling
-			const isPercent = trigger.value.endsWith("%");
-
-			// example: "50" -- check if the value can be converted to a number
-			const triggerValue = isPercent
-				? Number(trigger.value.replace("%", ""))
-				: Sidekick.coerceType(trigger.value, updateValueType);
-
-			const triggers = [];
-
-			/**
-			 * Switch on the operator checking it against the predefined operator choices
-			 * If it matches, then compare the values using the operator
-			 * @todo bulkify refactor this to add matched triggers to an array then execut the array at the end
-			 */
-			switch (operator) {
-				case Triggler.OPERATORS.eq:
-					if (isPercent) {
-						// example: (50 / 100) = 0.5;
-						const divisor = triggerValue / 100;
-						// if property 1 update value = 50% of property 2 value
-						if (updateValue === property2Value * divisor) {
-							triggers.push({ trigger, entity });
-						}
-						break;
-					}
-					if (updateValue === triggerValue) {
-						// execute the trigger's condition mappings
-						triggers.push({ trigger, entity });
-					}
-					break;
-
-				case Triggler.OPERATORS.gt:
-					if (isPercent) {
-						// example: (50 / 100) = 0.5;
-						const divisor = triggerValue / 100;
-						// if property 1 update value = 50% of property 2 value
-						if (updateValue > property2Value * divisor) {
-							triggers.push({ trigger, entity });
-						}
-						break;
-					}
-					if (updateValue > triggerValue) {
-						triggers.push({ trigger, entity });
-					}
-					break;
-
-				case Triggler.OPERATORS.gteq:
-					if (isPercent) {
-						// example: (50 / 100) = 0.5;
-						const divisor = triggerValue / 100;
-						// if property 1 update value = 50% of property 2 value
-						if (updateValue >= property2Value * divisor) {
-							triggers.push({ trigger, entity });
-						}
-						break;
-					}
-					if (updateValue >= triggerValue) {
-						triggers.push({ trigger, entity });
-					}
-					break;
-
-				case Triggler.OPERATORS.lt:
-					if (isPercent) {
-						// example: (50 / 100) = 0.5;
-						const divisor = triggerValue / 100;
-						// if property 1 update value = 50% of property 2 value
-						if (updateValue < property2Value * divisor) {
-							triggers.push({ trigger, entity });
-						}
-						break;
-					}
-					if (updateValue < triggerValue) {
-						triggers.push({ trigger, entity });
-					}
-					break;
-
-				case Triggler.OPERATORS.lteq:
-					if (isPercent) {
-						// example: (50 / 100) = 0.5;
-						const divisor = triggerValue / 100;
-						// if property 1 update value = 50% of property 2 value
-						if (updateValue <= property2Value * divisor) {
-							triggers.push({ trigger, entity });
-						}
-						break;
-					}
-					if (updateValue <= triggerValue) {
-						triggers.push({ trigger, entity });
-					}
-					break;
-
-				case Triggler.OPERATORS.ne:
-					if (isPercent) {
-						// example: (50 / 100) = 0.5;
-						const divisor = triggerValue / 100;
-						// if property 1 update value = 50% of property 2 value
-						if (updateValue !== property2Value * divisor) {
-							triggers.push({ trigger, entity });
-						}
-						break;
-					}
-					if (updateValue !== triggerValue) {
-						triggers.push({ trigger, entity });
-					}
-					break;
-
-				default:
-					break;
-			}
-
-			for (const { trigger, entity } of triggers) {
-				await Triggler._executeTrigger(trigger, entity);
-			}
-		}
+		for (const trigger of matched) await Triggler._executeTrigger(trigger, actor);
 	}
 }

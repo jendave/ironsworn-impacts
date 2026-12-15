@@ -1,5 +1,17 @@
+import { removeTrigger, upsertTrigger } from "../lib/triggers.js";
 import { Sidekick } from "../sidekick.js";
 import { Triggler } from "./triggler.js";
+
+/**
+ * The keys of a value when it is a plain object (not an array, string or null)
+ * @param {*} value The value
+ * @returns {string[]}
+ */
+function objectKeys(value) {
+	return value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
+}
+
+const toChoices = (keys) => Object.fromEntries(keys.map((key) => [key, key]));
 
 const { HandlebarsApplicationMixin, ApplicationV2 } = foundry.applications.api;
 
@@ -11,20 +23,20 @@ export class TrigglerForm extends HandlebarsApplicationMixin(ApplicationV2) {
 	}
 
 	static DEFAULT_OPTIONS = {
-		id: "cub-triggler-form",
+		id: "ironsworn-impacts-triggler-form",
 		window: {
-			title: "Triggler",
+			title: "IRONSWORN_IMPACTS.SETTINGS.Triggler.TriggersN",
 			resizable: true,
 			controls: [
 				{
 					action: "import",
 					icon: "fas fa-file-import",
-					label: "CLT.WORDS.Import"
+					label: "IRONSWORN_IMPACTS.WORDS.Import"
 				},
 				{
 					action: "export",
 					icon: "fas fa-file-export",
-					label: "CLT.WORDS.Export"
+					label: "IRONSWORN_IMPACTS.WORDS.Export"
 				}
 			]
 		},
@@ -56,7 +68,7 @@ export class TrigglerForm extends HandlebarsApplicationMixin(ApplicationV2) {
 			this.noMerge = false;
 		} else if (id && triggers) {
 			const trigger = triggers.find((t) => t.id === id);
-			if (trigger) foundry.utils.mergeObject(this.data, trigger);
+			if (trigger) foundry.utils.mergeObject(this.data, foundry.utils.deepClone(trigger));
 		}
 
 		const {
@@ -70,8 +82,6 @@ export class TrigglerForm extends HandlebarsApplicationMixin(ApplicationV2) {
 			advancedName = null,
 			advancedActorProperty = null,
 			advancedActorProperty2 = null,
-			advancedTokenProperty = null,
-			advancedTokenProperty2 = null,
 			advancedOperator = null,
 			advancedValue = null,
 			pcOnly = null,
@@ -81,38 +91,49 @@ export class TrigglerForm extends HandlebarsApplicationMixin(ApplicationV2) {
 
 		const isSimpleTrigger = triggerType === "simple";
 		const isAdvancedTrigger = triggerType === "advanced";
-		let actorModel = game.model.Actor ?? {};
-		const isEmpty = Object.values(actorModel).every((obj) => Object.keys(obj).length === 0);
-		let mergedModel = null;
-		if (isEmpty) {
-			actorModel = CONFIG.Actor.dataModels ?? {};
-			mergedModel = Object.keys(actorModel)
-				.reduce((obj, key) =>
-					foundry.utils.mergeObject(obj, new CONFIG.Actor.documentClass({ name: "CLT Actor", type: key }).toObject().system), {});
-		} else {
-			mergedModel = Object.keys(actorModel)
-				.reduce((accumulator, key) => foundry.utils.mergeObject(accumulator, actorModel[key]), {});
-		}
-		const arrayToObj = (arr) => arr.reduce((obj, key) => { obj[key] = key; return obj; }, {});
-		const categories = mergedModel ? arrayToObj(Object.keys(mergedModel).sort()) : {};
-		const attributes = category ? arrayToObj(Object.keys(mergedModel[category])) : {};
-		const properties = category && attribute ? arrayToObj(Object.keys(mergedModel[category][attribute])) : {};
+		const model = TrigglerForm.actorModel();
+		const categories = toChoices(objectKeys(model).sort());
+		const attributes = category ? toChoices(objectKeys(model[category])) : {};
+		const properties = category && attribute ? toChoices(objectKeys(model[category]?.[attribute])) : {};
 		const operators = Triggler.OPERATORS;
 		const triggerSelected = !!(id && triggers);
-
-		if (!categories) {
-			ui.notifications.warn("Simple Trigger not supported. Try Advanced Trigger");
-		}
 
 		return {
 			id, triggerSelected, triggers, isSimpleTrigger, isAdvancedTrigger,
 			category, categories, attribute, attributes, property1, properties,
 			operator, operators, value, property2, advancedName,
 			advancedActorProperty, advancedActorProperty2,
-			advancedTokenProperty, advancedTokenProperty2,
 			advancedOperator, advancedValue, pcOnly, npcOnly, notZero
 		};
 	}
+
+	/**
+	 * The merged system data of every actor type, used to offer categories, attributes and properties
+	 * Built once per session: creating the sample actors is not free.
+	 * @returns {object}
+	 */
+	static actorModel() {
+		if (TrigglerForm.#actorModel) return TrigglerForm.#actorModel;
+		let model = {};
+		const templateModel = game.model?.Actor ?? {};
+		const usesTemplates = Object.values(templateModel).some((data) => objectKeys(data).length);
+		if (usesTemplates) {
+			for (const data of Object.values(templateModel)) model = foundry.utils.mergeObject(model, data);
+		} else {
+			for (const type of Object.keys(CONFIG.Actor.dataModels ?? {})) {
+				try {
+					const actor = new CONFIG.Actor.documentClass({ name: "Ironsworn Impacts", type });
+					model = foundry.utils.mergeObject(model, actor.toObject().system);
+				} catch(error) {
+					console.warn(`Ironsworn Impacts | Could not read the ${type} actor model`, error);
+				}
+			}
+		}
+		TrigglerForm.#actorModel = model;
+		return model;
+	}
+
+	static #actorModel = null;
 
 	_onRender(context, options) {
 		const html = this.element;
@@ -136,12 +157,8 @@ export class TrigglerForm extends HandlebarsApplicationMixin(ApplicationV2) {
 		});
 
 		html.querySelector("a.delete")?.addEventListener("click", async () => {
-			const triggers = game.settings.get("ironsworn-impacts", "storedTriggers");
-			const triggerIndex = triggers.findIndex((t) => t.id === this.data.id);
-			if (triggerIndex === undefined) return;
-			const updatedTriggers = foundry.utils.deepClone(triggers);
-			updatedTriggers.splice(triggerIndex, 1);
-			await game.settings.set("ironsworn-impacts", "storedTriggers", updatedTriggers);
+			const updated = removeTrigger(game.settings.get("ironsworn-impacts", "storedTriggers"), this.data.id);
+			if (updated) await game.settings.set("ironsworn-impacts", "storedTriggers", updated);
 			this.data = {};
 			this.render();
 		});
@@ -203,12 +220,6 @@ export class TrigglerForm extends HandlebarsApplicationMixin(ApplicationV2) {
 		html.querySelector("input[name='advancedActorProperty2']")?.addEventListener("change", (event) => {
 			this.data.advancedActorProperty2 = event.target.value; this.render();
 		});
-		html.querySelector("input[name='advancedTokenProperty']")?.addEventListener("change", (event) => {
-			this.data.advancedTokenProperty = event.target.value; this.render();
-		});
-		html.querySelector("input[name='advancedTokenProperty2']")?.addEventListener("change", (event) => {
-			this.data.advancedTokenProperty2 = event.target.value; this.render();
-		});
 		html.querySelector("select[name='advancedOperator']")?.addEventListener("change", (event) => {
 			this.data.advancedOperator = event.target.value; this.render();
 		});
@@ -229,40 +240,26 @@ export class TrigglerForm extends HandlebarsApplicationMixin(ApplicationV2) {
 
 	static async #onSubmit(event, form, formData) {
 		const data = foundry.utils.expandObject(formData.object);
-		if (!data.category && !data.advancedActorProperty && !data.advancedTokenProperty) return;
+		delete data.triggers;
+		if (!data.category && !data.advancedActorProperty) return;
 
-		const triggerType = data.triggerType;
-		if (triggerType === "advanced" && !data.advancedName?.length) {
-			ui.notifications.warn(game.i18n.localize("CLT.TRIGGLER.App.AdvancedTrigger.Name.Warning"));
+		if (data.triggerType === "advanced" && !data.advancedName?.length) {
+			ui.notifications.warn(game.i18n.localize("IRONSWORN_IMPACTS.TRIGGLER.App.AdvancedTrigger.Name.Warning"));
 			return;
 		}
 
-		const triggers = game.settings.get("ironsworn-impacts", "storedTriggers");
-		const existingIds = triggers ? triggers.map((t) => t.id) : null;
-		const text = triggerType === "simple" ? Triggler._constructString(data) : data.advancedName;
-		if (!text) return;
+		const triggers = game.settings.get("ironsworn-impacts", "storedTriggers") ?? [];
+		const { triggers: updated, trigger } = upsertTrigger(
+			triggers,
+			this.data.id,
+			data,
+			() => Sidekick.createId(triggers.map((t) => t.id))
+		);
+		if (!trigger.text?.trim()) return;
 
-		const id = this.data.id;
-		const newData = foundry.utils.deepClone(data);
-		delete newData.triggers;
-
-		const updatedTriggers = foundry.utils.deepClone(triggers);
-		const existingTrigger = triggers.find((t) => t.id === id);
-		const isNew = existingTrigger ? triggerType === "simple" || existingTrigger.advancedName !== text : true;
-
-		if (!isNew) {
-			const updatedTrigger = foundry.utils.mergeObject(existingTrigger, newData);
-			updatedTrigger.text = text;
-			updatedTriggers[triggers.indexOf(existingTrigger)] = updatedTrigger;
-			this.data = updatedTrigger;
-		} else {
-			const newTrigger = { id: Sidekick.createId(existingIds), ...newData, text };
-			updatedTriggers.push(newTrigger);
-			this.data = newTrigger;
-		}
-
-		const setting = await game.settings.set("ironsworn-impacts", "storedTriggers", updatedTriggers);
-		if (!setting) ui.notifications.info(game.i18n.localize("CLT.TRIGGLER.App.SaveSuccessful"));
+		await game.settings.set("ironsworn-impacts", "storedTriggers", updated);
+		ui.notifications.info(game.i18n.localize("IRONSWORN_IMPACTS.TRIGGLER.App.SaveSuccessful"));
+		this.data = foundry.utils.deepClone(trigger);
 		this.render();
 	}
 
@@ -283,15 +280,16 @@ export class TrigglerForm extends HandlebarsApplicationMixin(ApplicationV2) {
 
 	async _importFromJSONDialog() {
 		foundry.applications.api.DialogV2.wait({
-			window: { title: game.i18n.localize("CLT.TRIGGLER.ImportTitle") },
+			window: { title: game.i18n.localize("IRONSWORN_IMPACTS.TRIGGLER.ImportTitle") },
 			content: await foundry.applications.handlebars.renderTemplate(
-				"modules/ironsworn-impacts/templates/import-conditions.html", {}
+				"modules/ironsworn-impacts/templates/import-conditions.html",
+				{ notes: game.i18n.localize("IRONSWORN_IMPACTS.TRIGGLER.ImportNotes") }
 			),
 			buttons: [
 				{
 					action: "import",
 					icon: "fas fa-file-import",
-					label: game.i18n.localize("CLT.WORDS.Import"),
+					label: game.i18n.localize("IRONSWORN_IMPACTS.WORDS.Import"),
 					callback: (_event, _button, dialog) => {
 						this._processImport(dialog.element);
 					}
@@ -311,16 +309,16 @@ export class TrigglerForm extends HandlebarsApplicationMixin(ApplicationV2) {
 		const fileInput = form.elements["data"] ?? form.data;
 
 		if (!fileInput.files.length) {
-			return ui.notifications.error(game.i18n.localize("CLT.ENHANCED_CONDITIONS.Lab.Import.NoFile"));
+			return ui.notifications.error(game.i18n.localize("IRONSWORN_IMPACTS.ENHANCED_CONDITIONS.Lab.Import.NoFile"));
 		}
 
 		const jsonFile = await foundry.utils.readTextFromFile(fileInput.files[0]);
 		const json = JSON.parse(jsonFile);
-		const triggers = Triggler.triggersFromJson(json);
+		const originalTriggers = game.settings.get("ironsworn-impacts", "storedTriggers") ?? [];
+		const triggers = Triggler.triggersFromJson(json, originalTriggers);
 
 		if (!triggers?.length) return;
 
-		const originalTriggers = game.settings.get("ironsworn-impacts", "storedTriggers");
 		await game.settings.set("ironsworn-impacts", "storedTriggers", originalTriggers.concat(triggers));
 		this.render();
 	}

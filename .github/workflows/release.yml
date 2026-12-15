@@ -73,7 +73,7 @@ jobs:
       # updates its default Node. Matches the Node version FoundryVTT ships with.
       # `cache: npm` speeds up installs.
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -110,12 +110,19 @@ jobs:
       - name: NPM Install packages
         run: npm ci
 
-      # Build distribution.
+      # Lint and test before packaging, so a broken release is never published.
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      # Validate and stage the code, then compile the compendium packs into dist/.
       - name: NPM Run build
         run: npm run build
 
       - name: Create zip file
-        run: (cd ./dist && zip -r ./module.zip .)
+        run: (cd ./dist && zip -r ./module.zip . -x "*.DS_Store")
 
       # Update the GitHub release with the manifest and module archive files.
       - name: Update Release With Files
