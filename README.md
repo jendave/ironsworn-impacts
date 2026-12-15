@@ -62,7 +62,7 @@ game.ironswornImpacts.getConditions();
 | Requirement | Version |
 | --- | --- |
 | Foundry VTT | 13 – 14 |
-| [Ironsworn & Starforged Game System](https://foundryvtt.com/packages/foundry-ironsworn) | 1.27 and higher (verified with 1.28) |
+| [Ironsworn & Starforged Game System](https://foundryvtt.com/packages/foundry-ironsworn) | 1.28.5 and higher (verified with 1.28) |
 | [libWrapper](https://foundryvtt.com/packages/lib-wrapper) | Required |
 
 `Ironsworn Impacts` replaces [Condition Lab & Triggler](https://foundryvtt.com/packages/condition-lab-triggler) for Ironsworn games. The two modules can't be enabled together.
