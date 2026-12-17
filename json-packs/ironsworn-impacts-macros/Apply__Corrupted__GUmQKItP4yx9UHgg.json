@@ -8,8 +8,7 @@
   "command": "// When Ironsworn Impacts runs this macro for an impact, scope.impactActor is the actor that changed.\n// Run from the hotbar, it acts on the selected tokens.\nconst actors = scope.impactActor\n    ? [scope.impactActor]\n    : canvas.tokens.controlled.map((t) => t.actor).filter(Boolean);\nif (!actors.length) {\n    ui.notifications.warn(\"Please select at least one token.\");\n    return;\n}\n\nconst statusField = \"corrupted\";\nconst statusDesired = true;\n\nfor (const target of actors) {\n    if (target.system?.debility?.[statusField] === statusDesired) continue;\n    await target.update({ [`system.debility.${statusField}`]: statusDesired });\n}\n",
   "sort": 0,
   "ownership": {
-    "default": 0,
-    "MmM06BuCrG9h1GLg": 3
+    "default": 0
   },
   "flags": {},
   "_stats": {
@@ -21,7 +20,7 @@
     "systemVersion": "1.27.0",
     "createdTime": 1777350294001,
     "modifiedTime": 1777350294001,
-    "lastModifiedBy": "MmM06BuCrG9h1GLg"
+    "lastModifiedBy": null
   },
   "_id": "GUmQKItP4yx9UHgg",
   "_key": "!macros!GUmQKItP4yx9UHgg"

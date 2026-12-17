@@ -11,6 +11,8 @@
  *   - every relative import in src/ resolves to a file
  *   - JSON files in src/ parse
  *   - no template has a <form> root (the apps render into their own <form>; a nested form submits nothing)
+ *   - no pack source carries a user id from the world it was exported from (`ownership` beyond `default`, or
+ *     `_stats.lastModifiedBy`)
  *
  * Usage: node script/build.mjs [--watch]
  */
@@ -109,6 +111,24 @@ async function validateManifest(manifest, errors) {
 }
 
 /**
+ * Record any user id a pack document carries from the world it was exported from, in it or anything embedded in it
+ * @param {unknown} node    A parsed document, or part of one
+ * @param {string} where    The file, for messages
+ * @param {string[]} errors Problems found so far
+ */
+function checkPersonalIds(node, where, errors) {
+	if (Array.isArray(node)) {
+		for (const child of node) checkPersonalIds(child, where, errors);
+		return;
+	}
+	if (!node || typeof node !== "object") return;
+	const users = Object.keys(node.ownership ?? {}).filter((key) => key !== "default");
+	if (users.length) errors.push(`${where}: ownership names user ${users.join(", ")}; keep only "default"`);
+	if (node._stats?.lastModifiedBy) errors.push(`${where}: _stats.lastModifiedBy is ${node._stats.lastModifiedBy}`);
+	for (const value of Object.values(node)) checkPersonalIds(value, where, errors);
+}
+
+/**
  * Validate the source tree
  * @returns {Promise<string[]>} Human-readable problems; empty when the source is valid
  */
@@ -136,6 +156,13 @@ export async function validate() {
 		const html = (await readFile(file, "utf8")).trimStart();
 		if (/^<form[\s>]/i.test(html)) {
 			errors.push(`${path.relative(root, file)}: root element is <form>; use <div> (the app is already a form)`);
+		}
+	}
+
+	if (await exists(packSources)) {
+		for (const file of (await listFiles(packSources)).filter((f) => f.endsWith(".json"))) {
+			const doc = await readJSON(file, errors);
+			if (doc) checkPersonalIds(doc, path.relative(root, file), errors);
 		}
 	}
 
