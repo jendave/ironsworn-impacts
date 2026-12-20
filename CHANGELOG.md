@@ -2,7 +2,7 @@
 
 [Ironsworn Impacts](https://foundryvtt.com/packages/ironsworn-impacts)
 
-## [2.0.1](https://github.com/jendave/ironsworn-impacts/releases/tag/2.0.0) (2026-12-17)
+## [2.0.1](https://github.com/jendave/ironsworn-impacts/releases/tag/2.0.1) (2026-12-19)
 
 * Removed the exporting user's id from the ownership and last-modified fields of every compendium entry. The build now rejects them.
 
